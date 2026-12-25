@@ -331,7 +331,7 @@ MACRO_END
 
 #define PMAP_READ_UNLOCK(pmap, spl) \
 MACRO_BEGIN \
-	simple_unlock(&(pmap)->lock); \
+	PMAP_UNLOCK(pmap); \
 	lock_read_done(&pmap_system_lock); \
 	SPLX(spl); \
 MACRO_END
@@ -1610,7 +1610,7 @@ void pmap_destroy(pmap_t p)
 	SPLVM(s);
 	simple_lock(&p->lock);
 	c = --p->ref_count;
-	simple_unlock(&p->lock);
+	PMAP_UNLOCK(p);
 	SPLX(s);
 
 	if (c != 0) {
@@ -1679,7 +1679,7 @@ void pmap_reference(pmap_t p)
 		SPLVM(s);
 		simple_lock(&p->lock);
 		p->ref_count++;
-		simple_unlock(&p->lock);
+		PMAP_UNLOCK(p);
 		SPLX(s);
 	}
 }
@@ -2083,7 +2083,7 @@ void pmap_page_protect(
 		}
 		PMAP_UPDATE_TLBS(pmap, va, va + PAGE_SIZE);
 
-		simple_unlock(&pmap->lock);
+		PMAP_UNLOCK(pmap);
 
 	    } while ((pv_e = prev->next) != PV_ENTRY_NULL);
 
@@ -2197,7 +2197,7 @@ void pmap_protect(
 	}
 	PMAP_UPDATE_TLBS(map, _s, e);
 
-	simple_unlock(&map->lock);
+	PMAP_UNLOCK(map);
 	SPLX(spl);
 }
 
@@ -2698,7 +2698,7 @@ phys_addr_t pmap_extract(
 	    && (*pte & (INTEL_PTE_VALID | INTEL_PTE_PS))
 	       == (INTEL_PTE_VALID | INTEL_PTE_PS)) {
 	    pa = pte_to_pa(*pte) + (va & (pdenum2lin(1) - 1));
-	    simple_unlock(&pmap->lock);
+	    PMAP_UNLOCK(pmap);
 	    SPLX(spl);
 	    return pa;
 	}
@@ -2709,7 +2709,7 @@ phys_addr_t pmap_extract(
 	    pa = 0;
 	else
 	    pa = pte_to_pa(*pte) + (va & INTEL_OFFMASK);
-	simple_unlock(&pmap->lock);
+	PMAP_UNLOCK(pmap);
 	SPLX(spl);
 	return(pa);
 }
@@ -3138,7 +3138,7 @@ phys_attribute_clear(
 		    } while (--i > 0);
 		}
 		PMAP_UPDATE_TLBS(pmap, va, va + PAGE_SIZE);
-		simple_unlock(&pmap->lock);
+		PMAP_UNLOCK(pmap);
 	    }
 	}
 
@@ -3223,13 +3223,13 @@ phys_attribute_test(
 
 		    do {
 			if (*pte & bits) {
-			    simple_unlock(&pmap->lock);
+			    PMAP_UNLOCK(pmap);
 			    PMAP_WRITE_UNLOCK(spl);
 			    return (TRUE);
 			}
 		    } while (--i > 0);
 		}
-		simple_unlock(&pmap->lock);
+		PMAP_UNLOCK(pmap);
 	    }
 	}
 	PMAP_WRITE_UNLOCK(spl);
@@ -3329,6 +3329,21 @@ boolean_t pmap_is_referenced(phys_addr_t phys)
 * use a pmap. When pmap_update_interrupt() is entered, a cpu is removed from
 * this set; when all such cpus are removed, it is safe to update.
 *
+* PMAP_UPDATE_TLBS() is called after the page table entries have been
+* changed, not before.  So each request in a list belongs to changes which
+* have been made, and pmap_update_interrupt() relies on this: it may flush
+* for a request while the update it belongs to is still in progress.
+*
+* PMAP_UPDATE_TLBS() goes on when it sees none of the cpus which use the
+* pmap in cpus_active.  So pmap_update_interrupt() must stay out of the set
+* as long as an update holds the lock which held it when the cpu left the
+* set.  It must not wait to see the lock free, though: a cpu which changes
+* the pmap again and again holds the lock nearly all the time, and each
+* release could be missed.  So it looks at the count of the releases too.
+* It reads the count after leaving the set.  An update which begins later
+* sends another interrupt, or if the cpu was idle, has set
+* cpu_update_needed before MARK_CPU_ACTIVE() looks at it.
+*
 * Before attempting to acquire the update lock on a pmap, a cpu (A) must
 * be at least at the priority of the interprocessor interrupt
 * (splip<=splvm). Otherwise, A could grab a lock and be interrupted by a
@@ -3415,6 +3430,18 @@ void process_pmap_updates(pmap_t my_pmap)
 }
 
 /*
+ *	Wait until an update of the pmap which is in progress now has
+ *	finished.  Called when this cpu has left cpus_active, see above.
+ */
+static void pmap_wait_for_update(pmap_t pmap)
+{
+	unsigned int	unlocks = pmap->unlocks;
+
+	while (pmap->lock.lock_data && pmap->unlocks == unlocks)
+		cpu_pause();
+}
+
+/*
  *	Interrupt routine for TBIA requested from other processor.
  */
 void pmap_update_interrupt(void)
@@ -3461,9 +3488,8 @@ void pmap_update_interrupt(void)
 	     *	Wait for any pmap updates in progress, on either user
 	     *	or kernel pmap.
 	     */
-	    while (my_pmap->lock.lock_data ||
-		   kernel_pmap->lock.lock_data)
-		cpu_pause();
+	    pmap_wait_for_update(my_pmap);
+	    pmap_wait_for_update(kernel_pmap);
 
 	    process_pmap_updates(my_pmap);
 

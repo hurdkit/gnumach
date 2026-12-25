@@ -241,6 +241,8 @@ struct pmap {
 	int		ref_count;	/* reference count */
 	decl_simple_lock_data(,lock);
 					/* lock on map */
+	volatile unsigned int	unlocks;	/* times the lock was released,
+						   changed with it held */
 	struct pmap_statistics	stats;	/* map statistics */
 	cpu_set		cpus_using;	/* bitmap of cpus using pmap */
 };
@@ -331,6 +333,20 @@ pt_entry_t *pmap_pde(const pmap_t pmap, vm_offset_t addr);
  *	Macros for speed.
  */
 
+/*
+ *	Release the lock of a pmap.  The count tells a processor which waits
+ *	in pmap_update_interrupt that it has been released.
+ */
+#if	NCPUS > 1
+#define	PMAP_UNLOCK(pmap)						\
+MACRO_BEGIN								\
+	(pmap)->unlocks++;						\
+	simple_unlock(&(pmap)->lock);					\
+MACRO_END
+#else	/* NCPUS > 1 */
+#define	PMAP_UNLOCK(pmap)	simple_unlock(&(pmap)->lock)
+#endif	/* NCPUS > 1 */
+
 #if	NCPUS > 1
 
 /*
@@ -369,7 +385,7 @@ MACRO_BEGIN 								\
 	 */								\
 	i_bit_set((my_cpu), &cpus_active);				\
 									\
-	simple_unlock(&kernel_pmap->lock);				\
+	PMAP_UNLOCK(kernel_pmap);					\
 MACRO_END
 
 #define	PMAP_DEACTIVATE_KERNEL(my_cpu)					\
@@ -420,7 +436,7 @@ MACRO_BEGIN								\
 	     */								\
 	    i_bit_set((my_cpu), &cpus_active);				\
 									\
-	    simple_unlock(&tpmap->lock);				\
+	    PMAP_UNLOCK(tpmap);						\
 	}								\
 MACRO_END
 
