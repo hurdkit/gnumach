@@ -2873,8 +2873,14 @@ start_pass_1:
 
 				vm_map_clip_end(dst_map, tmp_entry, start);
 				tmp_entry = tmp_entry->vme_next;
-			} else {
-				/* Must do lookup of tmp_entry */
+			} else if (vm_map_copy_first_entry(copy) !=
+				   vm_map_copy_to_entry(copy)) {
+				/*
+				 *	Must do lookup of tmp_entry.  Not when
+				 *	nothing is left to copy: start is then
+				 *	past the destination and need not be
+				 *	mapped.
+				 */
 
 				if (!vm_map_lookup_entry(dst_map, start, &tmp_entry)) {
 					vm_map_unlock(dst_map);

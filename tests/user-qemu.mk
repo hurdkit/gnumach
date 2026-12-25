@@ -262,6 +262,7 @@ USER_TESTS := \
 	tests/test-quantum-rotation \
 	tests/test-oolports \
 	tests/test-task \
+	tests/test-vm-copy-overwrite \
 	tests/test-threads \
 	tests/test-idle-wakeup \
 	tests/test-intr-port-refs \
@@ -286,6 +287,9 @@ tests/test-default-pset-cpus-all.iso: GNUMACH_ARGS += default_pset_cpus=100
 # In these, two threads use the same port at a time.
 tests/test-vm-pager-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-intr-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2
+
+# Here one thread copies while another changes the map.
+tests/test-vm-copy-overwrite.iso: GNUMACH_ARGS += default_pset_cpus=2
 
 #
 # helpers for interactive test run and debug
