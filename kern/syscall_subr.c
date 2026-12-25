@@ -249,8 +249,15 @@ kern_return_t thread_switch(
      *	of timesharing threads).
      */
 #if	NCPUS > 1
+    /*
+     *	There is no point in that when nothing else is runnable.  But a
+     *	thread which is to wait has to block in any case: it is already
+     *	marked as waiting, and its timer would end whatever it waits for
+     *	next.
+     */
     myprocessor = current_processor();
-    if (myprocessor->processor_set->runq.count > 0 ||
+    if (option == SWITCH_OPTION_WAIT ||
+	myprocessor->processor_set->runq.count > 0 ||
 	myprocessor->runq.count > 0)
 #endif	/* NCPUS > 1 */
     {
