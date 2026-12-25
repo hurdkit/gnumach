@@ -277,6 +277,13 @@ USER_TESTS := \
 
 USER_TESTS_CLEAN = $(subst tests/,clean-,$(USER_TESTS))
 
+# Tests whose fault shows only while a debugger holds a window open.  "make
+# check" does not run them; the top of each source says how to run it.
+DEBUGGER_TESTS := \
+	tests/test-late-timeout
+
+DEBUGGER_TESTS_CLEAN = $(subst tests/,clean-,$(DEBUGGER_TESTS))
+
 # The same checks with two of four processors in the default set, and with
 # more processors asked for than there are.
 tests/test-default-pset-cpus: QEMU_SMP = 4

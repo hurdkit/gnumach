@@ -46,7 +46,9 @@ EXTRA_DIST += \
 	tests/include/sys/reboot.h \
 	tests/include/util/atoi.h \
 	$(USER_TESTS:%=%.c) \
+	$(DEBUGGER_TESTS:%=%.c) \
+	tests/late-timeout.gdb \
 	$(TESTSRC_TESTLIB)
 
-clean-local: $(USER_TESTS_CLEAN)
+clean-local: $(USER_TESTS_CLEAN) $(DEBUGGER_TESTS_CLEAN)
 	rm -fr tests/include-mach tests/test-multiboot tests/errlist.c tests/mig-out

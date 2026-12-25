@@ -178,6 +178,23 @@ void sched_init(void)
 	ast_init();
 }
 
+static void clear_wait_for(thread_t thread, int result,
+			   boolean_t interrupt_only, boolean_t from_timer);
+
+/*
+ *	Whether the timer of THREAD which softclock is running is still
+ *	for the current wait.  softclock takes an expired timer off the
+ *	wheel before it calls its function, and meanwhile the thread can
+ *	be woken and wait again on another processor.  A wakeup cancels
+ *	the timer, clearing TIMEOUT_ACTIVE, and a new timed wait arms it,
+ *	setting TIMEOUT_PENDING.  THREAD must be locked.
+ */
+static inline boolean_t timeout_expired(thread_t thread)
+{
+	return (thread->timer.set & (TIMEOUT_ACTIVE | TIMEOUT_PENDING))
+		== TIMEOUT_ACTIVE;
+}
+
 /*
  *	Thread timeout routine, called when timer expires.
  *	Called at splsoftclock.
@@ -185,10 +202,7 @@ void sched_init(void)
 static void thread_timeout(
 	void *_thread)
 {
-	thread_t thread = _thread;
-	assert(!(thread->timer.set & TIMEOUT_PENDING));
-
-	clear_wait(thread, THREAD_TIMED_OUT, FALSE);
+	clear_wait_for(_thread, THREAD_TIMED_OUT, FALSE, TRUE);
 }
 
 /*
@@ -293,6 +307,21 @@ void clear_wait(
 	int			result,
 	boolean_t		interrupt_only)
 {
+	clear_wait_for(thread, result, interrupt_only, FALSE);
+}
+
+/*
+ *	clear_wait_for:
+ *
+ *	clear_wait, or, if FROM_TIMER is set, the same on behalf of the
+ *	thread's timer: nothing is done if the timer no longer is for the wait.
+ */
+static void clear_wait_for(
+	thread_t		thread,
+	int			result,
+	boolean_t		interrupt_only,
+	boolean_t		from_timer)
+{
 	int			index;
 	queue_t			q;
 	decl_simple_lock_data( , *lock);
@@ -324,14 +353,15 @@ void clear_wait(
 		 *	someone else did our job for us.
 		 */
 		thread_lock(thread);
-		if (thread->wait_event == event) {
+		if (thread->wait_event == event &&
+		    (!from_timer || timeout_expired(thread))) {
 			remqueue(q, (queue_entry_t)thread);
 			thread->wait_event = 0;
 			event = 0;		/* cause to run below */
 		}
 		waitq_unlock(lock);
 	}
-	if (event == 0) {
+	if (event == 0 && (!from_timer || timeout_expired(thread))) {
 		int	state = thread->state;
 
 		reset_timeout_check(&thread->timer);
