@@ -126,6 +126,7 @@ void thread_swapin(thread_t thread)
 kern_return_t thread_doswapin(thread_t thread)
 {
 	kern_return_t kr;
+	boolean_t need_wakeup = FALSE;
 	spl_t	s;
 
 	/*
@@ -143,9 +144,31 @@ kern_return_t thread_doswapin(thread_t thread)
 	s = splsched();
 	thread_lock(thread);
 	thread->state &= ~(TH_SWAPPED | TH_SW_COMING_IN);
-	if (thread->state & TH_RUN)
-		thread_setrun(thread, TRUE);
+	switch (thread->state & TH_SCHED_STATE) {
+	    case TH_RUN		  | TH_SUSP:
+	    case TH_RUN | TH_WAIT | TH_SUSP:
+		/*
+		 *	It was suspended while it waited for the stack.
+		 *	As it was on no run queue, thread_dowait takes it
+		 *	for running and waits for it to stop.  Stop it here,
+		 *	like thread_dispatch: on a run queue it would stop
+		 *	only when its turn comes.  It keeps the stack, like
+		 *	a thread which thread_dowait takes off a run queue.
+		 */
+		thread->state &= ~TH_RUN;
+		need_wakeup = thread->wake_active;
+		thread->wake_active = FALSE;
+		break;
+
+	    default:
+		if (thread->state & TH_RUN)
+			thread_setrun(thread, TRUE);
+		break;
+	}
 	thread_unlock(thread);
+	/* The thread may be gone by now, only its address is used. */
+	if (need_wakeup)
+		thread_wakeup(TH_EV_WAKE_ACTIVE(thread));
 	(void) splx(s);
 	return KERN_SUCCESS;
 }

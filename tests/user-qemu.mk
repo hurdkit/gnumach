@@ -271,6 +271,7 @@ USER_TESTS := \
 	tests/test-thread-self-state-fp \
 	tests/test-thread-wait-race \
 	tests/test-thread-abort-race \
+	tests/test-suspend-scan \
 	tests/test-processor-sets \
 	tests/test-default-pset-cpus \
 	tests/test-default-pset-cpus-all

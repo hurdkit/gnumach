@@ -1995,6 +1995,7 @@ void do_thread_scan(void)
 {
 	spl_t		s;
 	boolean_t	restart_needed = 0;
+	boolean_t	need_wakeup;
 	thread_t	thread;
 	int		i;
 #if	MACH_HOST
@@ -2026,9 +2027,11 @@ void do_thread_scan(void)
 	    while (stuck_count > 0) {
 		thread = stuck_threads[--stuck_count];
 		stuck_threads[stuck_count] = THREAD_NULL;
+		need_wakeup = FALSE;
 		s = splsched();
 		thread_lock(thread);
-		if ((thread->state & TH_SCHED_STATE) == TH_RUN) {
+		switch (thread->state & TH_SCHED_STATE) {
+		    case TH_RUN:
 			/*
 			 *	Do the priority update.  Call
 			 *	thread_setrun because thread is
@@ -2036,8 +2039,24 @@ void do_thread_scan(void)
 			 */
 			update_priority(thread);
 			thread_setrun(thread, TRUE);
+			break;
+
+		    case TH_RUN | TH_SUSP:
+			/*
+			 *	It was suspended since pass one.  As it
+			 *	was on no run queue, thread_dowait takes
+			 *	it for running and waits for it to stop.
+			 *	Stop it here, like thread_dispatch.
+			 */
+			thread->state &= ~TH_RUN;
+			need_wakeup = thread->wake_active;
+			thread->wake_active = FALSE;
+			break;
 		}
 		thread_unlock(thread);
+		/* The thread may be gone by now, only its address is used. */
+		if (need_wakeup)
+			thread_wakeup(TH_EV_WAKE_ACTIVE(thread));
 		splx(s);
 	    }
 	} while (restart_needed);
