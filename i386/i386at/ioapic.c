@@ -30,6 +30,7 @@
 #include <i386/pic.h> /* only for macros */
 #include <i386/smp.h>
 #include <mach/machine.h>
+#include <kern/mach_clock.h>
 #include <kern/printf.h>
 #include <kern/timer.h>
 #include <kern/lock.h>
@@ -223,32 +224,31 @@ ioapic_gsis(int apic)
     return ((ioapic_read(apic, APIC_IO_VERSION) >> APIC_IO_ENTRIES_SHIFT) & 0xff) + 1;
 }
 
-static void timer_expiry_callback(void *arg)
+/* Wait until TICKS clock ticks have come, and return at the last one */
+static void
+wait_for_ticks(unsigned long ticks)
 {
-    volatile int *done = arg;
-    *done = 1;
+    unsigned long start = *(volatile unsigned long *)&elapsed_ticks;
+
+    while (*(volatile unsigned long *)&elapsed_ticks - start < ticks)
+        cpu_pause();
 }
 
 static uint32_t
 timer_measure_10x_apic_hz(void)
 {
-    volatile int done = 0;
     uint32_t start = 0xffffffff;
-    timeout_data_t tmp_timer;
-    tmp_timer.fcn = timer_expiry_callback;
-    tmp_timer.param = (void *)&done;
-    tmp_timer.set = 0;
 
     printf("timer calibration...");
+
+    /* Begin at a tick, a part of one would make the result too high */
+    wait_for_ticks(1);
 
     /* Set APIC timer */
     lapic->init_count.r = start;
 
     /* Delay for 10 ticks (10 * 1/hz seconds) */
-    set_timeout(&tmp_timer, 10);
-    do {
-        cpu_pause();
-    } while (!done);
+    wait_for_ticks(10);
 
     /* Stop APIC timer */
     lapic->lvt_timer.r |= LAPIC_DISABLE;
