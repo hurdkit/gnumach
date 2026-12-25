@@ -309,7 +309,7 @@ install_user_intr_handler (struct irqdev *dev, int id, unsigned long flags,
   *head = new;
   ivect[irq] = user_irq_handler;
   iunit[irq] = (int)irq;
-  unmask_irq (irq);
+  irq_unmask_unless_disabled (irq);
   simple_unlock_irq(s, &intr_lock);
 
   return D_SUCCESS;

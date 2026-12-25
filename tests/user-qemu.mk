@@ -273,7 +273,8 @@ USER_TESTS := \
 	tests/test-thread-abort-race \
 	tests/test-processor-sets \
 	tests/test-default-pset-cpus \
-	tests/test-default-pset-cpus-all
+	tests/test-default-pset-cpus-all \
+	tests/test-intr-share
 
 USER_TESTS_CLEAN = $(subst tests/,clean-,$(USER_TESTS))
 
@@ -286,6 +287,9 @@ tests/test-default-pset-cpus-all.iso: GNUMACH_ARGS += default_pset_cpus=100
 # In these, two threads use the same port at a time.
 tests/test-vm-pager-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-intr-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2
+
+# One network card, whose interrupt line the test raises itself.
+tests/test-intr-share: QEMU_OPTS += -nic none -device e1000e
 
 #
 # helpers for interactive test run and debug

@@ -91,6 +91,22 @@ __enable_irq (irq_t irq_nr)
   simple_unlock_irq(s, &nirq->irq_lock);
 }
 
+/* Unmask the line, unless a __disable_irq is outstanding on it: a driver
+ * which shares the line holds an unacknowledged interrupt, and a level
+ * line which its device still asserts would interrupt for ever.  */
+void
+irq_unmask_unless_disabled (irq_t irq)
+{
+  spl_t s;
+  struct nested_irq *nirq = &nested_irqs[irq];
+
+  assert (irq < NINTR);
+  s = simple_lock_irq(&nirq->irq_lock);
+  if (nirq->ndisabled == 0)
+    unmask_irq (irq);
+  simple_unlock_irq(s, &nirq->irq_lock);
+}
+
 /* True while at least one __disable_irq is outstanding on the line: an
  * entry holds an unacknowledged interrupt or a dead entry has not been
  * reaped yet. The EOI path (ioapic_irq_eoi) must keep the pin masked for
