@@ -251,6 +251,7 @@ USER_TESTS := \
 	tests/test-mach_host \
 	tests/test-gsync \
 	tests/test-mach_port \
+	tests/test-vm-map-race \
 	tests/test-vm \
 	tests/test-vm-pager-create \
 	tests/test-vm-pager-port-refs \

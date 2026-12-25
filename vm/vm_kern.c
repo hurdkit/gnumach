@@ -337,9 +337,16 @@ projected_buffer_in_range(
 	vm_offset_t	end)
 {
         vm_map_entry_t entry;
+	boolean_t found;
 
         if (map == VM_MAP_NULL || map == kernel_map)
 	  return(FALSE);
+
+	/*
+	 *	Other threads of the task change the map meanwhile,
+	 *	on other processors.
+	 */
+	vm_map_lock_read(map);
 
 	/*Find first entry*/
 	if (!vm_map_lookup_entry(map, start, &entry))
@@ -349,7 +356,11 @@ projected_buffer_in_range(
 	       entry->vme_start <= end) {
 	  entry = entry->vme_next;
 	}
-	return(entry != vm_map_to_entry(map) && entry->vme_start <= end);
+	found = entry != vm_map_to_entry(map) && entry->vme_start <= end;
+
+	vm_map_unlock_read(map);
+
+	return(found);
 }
 
 
