@@ -234,14 +234,18 @@ kern_return_t gsync_wait (task_t task, vm_offset_t addr,
      timed wait still ends in KERN_TIMEDOUT at its deadline.
      Untimed rechecks double 50 ms to 1 s.  Timed slices are
      charged against an absolute elapsed_ticks deadline; see
-     the arm site for the set_timeout +1 accounting. */
+     the arm site for the set_timeout +1 accounting.  The current
+     tick has partly passed, so it does not count towards the time
+     to wait: the deadline is one tick later.  A timeout of zero
+     still returns at once. */
   const natural_t recheck_ticks =
     convert_ipc_timeout_to_ticks (50);
   const natural_t recheck_max_ticks =
     convert_ipc_timeout_to_ticks (1000);
   boolean_t timed = (flags & GSYNC_TIMED) != 0;
   unsigned long deadline = timed
-    ? elapsed_ticks + convert_ipc_timeout_to_ticks (msec) : 0;
+    ? elapsed_ticks + convert_ipc_timeout_to_ticks (msec) + (msec != 0)
+    : 0;
   natural_t next_recheck_ticks = recheck_ticks;
 
   if (task == 0)
