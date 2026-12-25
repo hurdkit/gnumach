@@ -21,6 +21,7 @@
 #include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <kern/list.h>
+#include <kern/atomic.h>
 #include <kern/mach_clock.h>
 #include <vm/vm_map.h>
 #include <vm/vm_kern.h>
@@ -64,7 +65,9 @@ struct gsync_waiter
 {
   struct list link;
   union gsync_key key;
-  thread_t waiter;
+  /* The bucket whose list the waiter is on.  Only 'gsync_requeue' moves a
+   * waiter, holding the locks of both buckets. */
+  struct gsync_hbucket *hbp;
 };
 
 /* Needed data for temporary mappings. */
@@ -222,6 +225,21 @@ temp_mapping (struct vm_args *vap, vm_offset_t addr, vm_prot_t prot)
   return (paddr);
 }
 
+/* Lock and return the bucket which holds W. */
+static struct gsync_hbucket*
+gsync_lock_waiter (struct gsync_waiter *w)
+{
+  while (1)
+    {
+      struct gsync_hbucket *hbp = atomic_load (&w->hbp);
+      kmutex_lock (&hbp->lock, FALSE);
+      /* A requeue may have moved the waiter while we slept for the lock. */
+      if (atomic_load (&w->hbp) == hbp)
+        return (hbp);
+      kmutex_unlock (&hbp->lock);
+    }
+}
+
 kern_return_t gsync_wait (task_t task, vm_offset_t addr,
   unsigned int lo, unsigned int hi, natural_t msec, int flags)
 {
@@ -343,7 +361,9 @@ again:
 
   /* Finally, add ourselves to the list and go to sleep. */
   list_add (runp->prev, runp, &w.link);
-  w.waiter = current_thread ();
+  w.hbp = hbp;
+  /* A requeue changes the key of a waiter it moves. */
+  const union gsync_key key = w.key;
 
   natural_t sub_ticks = timed ? recheck_ticks : next_recheck_ticks;
 
@@ -362,24 +382,64 @@ again:
       if ((unsigned long) remaining < sub_ticks)
         sub_ticks = (natural_t) remaining;
     }
+  /* Sleep on an event only this waiter has, so that a waker can reach
+     us while we wait for it and at no other time.  Once the wait is
+     over, the thread may sleep again, for the bucket lock. */
+  assert_wait ((event_t) &w, TRUE);
   /* set_timeout adds +1 per arm; arm a tick short so slices
      sum to the budget/deadline (sub_ticks >= 1 here). */
-  thread_will_wait_with_ticks (w.waiter, sub_ticks - 1);
+  thread_set_timeout (sub_ticks - 1);
 
   kmutex_unlock (&hbp->lock);
-  thread_block (thread_no_continuation);
 
-  /* We're back. */
+  int result;
   kern_return_t ret = KERN_SUCCESS;
-  if (current_thread()->wait_result != THREAD_AWAKENED)
+  boolean_t moved = FALSE;
+  while (1)
     {
-      /* We were interrupted or timed out. */
-      kmutex_lock (&hbp->lock, FALSE);
-      if (!list_node_unlinked (&w.link))
-        list_remove (&w.link);
-      kmutex_unlock (&hbp->lock);
+      thread_block (thread_no_continuation);
 
-      if (current_thread()->wait_result == THREAD_TIMED_OUT)
+      /* We're back.  Read the outcome now: taking the lock below can sleep,
+         which overwrites it. */
+      result = current_thread()->wait_result;
+      if (result == THREAD_AWAKENED)
+        break;
+
+      /* We were interrupted or timed out. */
+      hbp = gsync_lock_waiter (&w);
+      if (list_node_unlinked (&w.link))
+        {
+          /* A waker took us off the list first and has spent its wake
+             on us, so report that. */
+          result = THREAD_AWAKENED;
+          kmutex_unlock (&hbp->lock);
+          break;
+        }
+
+      moved = !gsync_key_eq (&w.key, &key);
+      if (result == THREAD_TIMED_OUT && moved)
+        {
+          /* A requeue moved us to another address.  There is no value to
+             check there, so go on waiting until woken or out of time. */
+          long remaining = timed ? (long) (deadline - elapsed_ticks) : 0;
+          if (!timed || remaining > 0)
+            {
+              assert_wait ((event_t) &w, TRUE);
+              if (timed)
+                thread_set_timeout (remaining - 1);
+              kmutex_unlock (&hbp->lock);
+              continue;
+            }
+        }
+
+      list_remove (&w.link);
+      kmutex_unlock (&hbp->lock);
+      break;
+    }
+
+  if (result != THREAD_AWAKENED)
+    {
+      if (result == THREAD_TIMED_OUT && !moved)
         {
           /* Slice expired: re-read the word and re-sleep, unless
              timed out for real (deadline check at arm time). */
@@ -394,8 +454,7 @@ again:
         }
 
       /* Map the error code. */
-      ret = current_thread()->wait_result == THREAD_INTERRUPTED ?
-        KERN_INTERRUPTED : KERN_TIMEDOUT;
+      ret = result == THREAD_INTERRUPTED ? KERN_INTERRUPTED : KERN_TIMEDOUT;
     }
 
 out:
@@ -408,10 +467,12 @@ static inline struct list*
 dequeue_waiter (struct list *nodep)
 {
   struct list *nextp = list_next (nodep);
+  struct gsync_waiter *w = node_to_waiter (nodep);
   list_remove (nodep);
   list_node_init (nodep);
-  clear_wait (node_to_waiter(nodep)->waiter,
-    THREAD_AWAKENED, FALSE);
+  /* Wakes the waiter only if it still sleeps in gsync_wait; if its wait
+     is over already, it finds itself off the list instead. */
+  thread_wakeup_one ((event_t) w);
   return (nextp);
 }
 
@@ -527,7 +588,7 @@ kern_return_t gsync_requeue (task_t task, vm_offset_t src,
 
   /* If we're asked to unconditionally wake up a waiter, then
    * we need to remove a maximum of two threads from the queue. */
-  unsigned int nw = 1 + wake_one;
+  unsigned int nw = 1 + (wake_one != 0);
   struct gsync_hbucket *bp1 = gsync_buckets + src_bkt;
   struct gsync_hbucket *bp2 = gsync_buckets + dst_bkt;
 
@@ -546,7 +607,7 @@ kern_return_t gsync_requeue (task_t task, vm_offset_t src,
     }
 
   kern_return_t ret = KERN_SUCCESS;
-  int exact;
+  int exact = 0;
   struct list *inp = gsync_find_key (&bp1->entries, &src_k, &exact);
 
   if (! exact)
@@ -554,33 +615,40 @@ kern_return_t gsync_requeue (task_t task, vm_offset_t src,
     ret = KERN_INVALID_ARGUMENT;
   else
     {
-      struct list *outp = gsync_find_key (&bp2->entries, &dst_k, 0);
-
-      /* We're going to need a node that points one past the
-       * end of the waiters in the source queue. */
-      struct list *endp = inp;
+      /* Take the waiters off the source queue before putting them on the
+       * destination one, which can be the same. */
+      struct list moved;
+      list_init (&moved);
 
       do
         {
-          /* Modify the keys while iterating. */
-          node_to_waiter(endp)->key = dst_k;
-          endp = list_next (endp);
+          struct list *nextp = list_next (inp);
+          list_remove (inp);
+          list_insert_tail (&moved, inp);
+          inp = nextp;
         }
       while (((flags & GSYNC_BROADCAST) || --nw != 0) &&
-        !list_end (&bp1->entries, endp) &&
-        gsync_key_eq (&node_to_waiter(endp)->key, &src_k));
-
-      /* Splice the list by removing waiters from the source queue
-       * and inserting them into the destination queue. */
-      inp->prev->next = endp;
-      endp->prev->next = outp->next;
-      endp->prev = inp->prev;
-
-      outp->next = inp;
-      inp->prev = outp;
+        !list_end (&bp1->entries, inp) &&
+        gsync_key_eq (&node_to_waiter(inp)->key, &src_k));
 
       if (wake_one)
-        (void)dequeue_waiter (inp);
+        (void)dequeue_waiter (list_first (&moved));
+
+      /* Put them after the waiters already at the destination. */
+      struct list *outp;
+      list_for_each (&bp2->entries, outp)
+        if (gsync_key_lt (&dst_k, &node_to_waiter(outp)->key))
+          break;
+
+      while (!list_empty (&moved))
+        {
+          struct list *nodep = list_first (&moved);
+          struct gsync_waiter *w = node_to_waiter (nodep);
+          list_remove (nodep);
+          w->key = dst_k;
+          atomic_store (&w->hbp, bp2);
+          list_add (outp->prev, outp, nodep);
+        }
     }
 
   /* Release the locks and we're done.*/
