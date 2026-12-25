@@ -273,7 +273,9 @@ USER_TESTS := \
 	tests/test-thread-abort-race \
 	tests/test-processor-sets \
 	tests/test-default-pset-cpus \
-	tests/test-default-pset-cpus-all
+	tests/test-default-pset-cpus-all \
+	tests/test-self-port \
+	tests/test-self-port-thread
 
 USER_TESTS_CLEAN = $(subst tests/,clean-,$(USER_TESTS))
 
