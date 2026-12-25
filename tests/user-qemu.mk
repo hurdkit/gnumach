@@ -250,6 +250,7 @@ USER_TESTS := \
 	tests/test-hello \
 	tests/test-mach_host \
 	tests/test-gsync \
+	tests/test-timeout-long \
 	tests/test-mach_port \
 	tests/test-vm \
 	tests/test-vm-pager-create \
