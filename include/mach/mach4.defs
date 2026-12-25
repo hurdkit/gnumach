@@ -105,7 +105,8 @@ skip	/* pc_sampling reserved 4*/;
 
 /* Create a new proxy memory object from [START;START+LEN) in the
    given memory object OBJECT at OFFSET in the new object with the maximum
-   protection MAX_PROTECTION and return it in *PORT.  */
+   protection MAX_PROTECTION and return it in *PORT.  If OBJECT is a proxy
+   itself, its protection and range limit those of the new one.  */
 type vm_offset_array_t = array[*:1024] of vm_offset_t;
 type vm_size_array_t = array[*:1024] of vm_size_t;
 type rpc_vm_size_array_t = array[*:1024] of rpc_vm_size_t;

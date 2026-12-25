@@ -261,6 +261,7 @@ USER_TESTS := \
 	tests/test-msg-rcv-buffer \
 	tests/test-quantum-rotation \
 	tests/test-oolports \
+	tests/test-vm-proxy-nested \
 	tests/test-task \
 	tests/test-threads \
 	tests/test-idle-wakeup \

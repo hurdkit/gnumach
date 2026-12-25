@@ -31,6 +31,11 @@
    real memory object if needed before releasing the reference to the
    proxy object.
 
+   A proxy for another proxy refers to the real memory object of that
+   one right away, with the protection and the range which both of them
+   allow.  So a proxy never leads to another proxy, and releasing one
+   does not release a chain of them.
+
    The user provided real memory object and the maximum protection are
    not checked for validity.  The maximum protection is only used as a
    mask, and the memory object is validated at the time the mapping is
@@ -138,8 +143,9 @@ memory_object_create_proxy (ipc_space_t space, vm_prot_t max_protection,
 			    rpc_vm_size_t *len, natural_t len_count,
 			    ipc_port_t *port)
 {
-  memory_object_proxy_t proxy;
-  ipc_port_t notify;
+  memory_object_proxy_t proxy, inner;
+  ipc_port_t notify, real_object;
+  vm_offset_t real_start, real_len;
 
   if (space == IS_NULL)
     return KERN_INVALID_TASK;
@@ -162,6 +168,26 @@ memory_object_create_proxy (ipc_space_t space, vm_prot_t max_protection,
   if (start[0] + len[0] < start[0])
     return KERN_INVALID_ARGUMENT;
 
+  real_object = object[0];
+  real_start = start[0];
+  real_len = len[0];
+
+  /* We hold a send right for the inner proxy, so it does not go away.  */
+  inner = memory_object_proxy_port_lookup (object[0]);
+  if (inner)
+    {
+      real_object = ipc_port_copy_send (inner->object);
+      if (!IP_VALID (real_object))
+	return KERN_INVALID_NAME;
+
+      max_protection &= inner->max_protection;
+      if (real_start >= inner->len)
+	real_len = 0;
+      else
+	real_len = MIN (real_len, inner->len - real_start);
+      real_start += inner->start;
+    }
+
   proxy = (memory_object_proxy_t) kmem_cache_alloc (&memory_object_proxy_cache);
 
   /* Allocate port, keeping a reference for it.  */
@@ -169,6 +195,8 @@ memory_object_create_proxy (ipc_space_t space, vm_prot_t max_protection,
   if (proxy->port == IP_NULL)
     {
       kmem_cache_free (&memory_object_proxy_cache, (vm_offset_t) proxy);
+      if (inner)
+	ipc_port_release_send (real_object);
       return KERN_RESOURCE_SHORTAGE;
     }
   /* Associate the port with the proxy memory object.  */
@@ -183,10 +211,13 @@ memory_object_create_proxy (ipc_space_t space, vm_prot_t max_protection,
   assert (notify == IP_NULL);
 
   /* Consumes the port right */
-  proxy->object = object[0];
+  proxy->object = real_object;
   proxy->max_protection = max_protection;
-  proxy->start = start[0];
-  proxy->len = len[0];
+  proxy->start = real_start;
+  proxy->len = real_len;
+
+  if (inner)
+    ipc_port_release_send (object[0]);
 
   *port = ipc_port_make_send (proxy->port);
   return KERN_SUCCESS;
@@ -209,20 +240,10 @@ memory_object_proxy_lookup (ipc_port_t port, ipc_port_t *object,
   if (!proxy)
     return KERN_INVALID_ARGUMENT;
 
+  *object = proxy->object;
   *max_protection = proxy->max_protection;
-  *start = 0;
-  *len = (vm_offset_t) ~0;
-
-  do
-    {
-      *object = proxy->object;
-      if (proxy->len <= *start)
-	*len = 0;
-      else
-	*len = MIN(*len, proxy->len - *start);
-      *start += proxy->start;
-    }
-  while ((proxy = memory_object_proxy_port_lookup (proxy->object)));
+  *start = proxy->start;
+  *len = proxy->len;
 
   return KERN_SUCCESS;
 }
