@@ -93,6 +93,9 @@ struct intr_list {
   struct intr_list *next;
 };
 static struct intr_list *user_intr_handlers[NINTR];
+/* Set while a line is disabled because no driver is left on it, protected by
+ * intr_lock.  */
+static boolean_t line_held[NINTR];
 #endif
 
 static user_intr_t *
@@ -254,6 +257,7 @@ user_irq_handler (int id)
   struct intr_list *handler;
   struct intr_list **prev = &user_intr_handlers[id];
   user_intr_t *e;
+  boolean_t delivered = FALSE;
   spl_t s;
 
   s = simple_lock_irq(&intr_lock);
@@ -266,7 +270,17 @@ user_irq_handler (int id)
           /* We failed to deliver this interrupt, remove handler from list */
 	  *prev = handler->next;
         }
+      else
+        delivered = TRUE;
       prev = &handler->next;
+    }
+  /* No driver was told, so nothing will quiet the device, and a
+   * level-triggered line which it still asserts would interrupt the master
+   * processor for ever.  Keep the line disabled until a driver registers.  */
+  if (!delivered && !line_held[id])
+    {
+      __disable_irq (irqtab.irq[id]);
+      line_held[id] = TRUE;
     }
   simple_unlock_irq(s, &intr_lock);
 }
@@ -309,6 +323,11 @@ install_user_intr_handler (struct irqdev *dev, int id, unsigned long flags,
   *head = new;
   ivect[irq] = user_irq_handler;
   iunit[irq] = (int)irq;
+  if (line_held[id])
+    {
+      line_held[id] = FALSE;
+      __enable_irq (irq);
+    }
   unmask_irq (irq);
   simple_unlock_irq(s, &intr_lock);
 
