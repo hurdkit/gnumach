@@ -31,7 +31,7 @@ if which QEMU_BIN >/dev/null ; then
     # A pipeline has the status of its last command, and sh may lack
     # pipefail, so the status of timeout is noted in a file.
     echo 0 >$log.status
-    { timeout -v --foreground --kill-after=3 120s $cmd || echo $? >$log.status; } \
+    { timeout -v --foreground --kill-after=3 TEST_TIME_LIMITs $cmd || echo $? >$log.status; } \
         | tee $log | sed -n "/TEST_START_MARKER/"',$p'
     read status <$log.status
     rm -f $log.status

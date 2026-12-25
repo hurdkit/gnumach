@@ -229,6 +229,11 @@ tests/test-%.iso: tests/module-% $(GNUMACH) $(srcdir)/tests/grub.cfg.single.temp
 	rm -rf $(builddir)/tests/isofiles-$*
 endif
 
+# Seconds after which a test counts as hung.
+TEST_TIME_LIMIT = 120
+# Many rounds on every processor take long without KVM, longer on a busy host.
+tests/test-pte-dirty: TEST_TIME_LIMIT = 400
+
 tests/test-%: tests/test-%.iso $(srcdir)/tests/run-qemu.sh.template
 	< $(srcdir)/tests/run-qemu.sh.template			\
 		sed -e "s|TESTNAME|$(subst tests/test-,,$@)|g"	\
@@ -239,6 +244,7 @@ tests/test-%: tests/test-%.iso $(srcdir)/tests/run-qemu.sh.template
 		    -e "s/TEST_START_MARKER/$(TEST_START_MARKER)/g"	\
 		    -e "s/TEST_SUCCESS_MARKER/$(TEST_SUCCESS_MARKER)/g"	\
 		    -e "s/TEST_FAILURE_MARKER/$(TEST_FAILURE_MARKER)/g"	\
+		    -e "s/TEST_TIME_LIMIT/$(TEST_TIME_LIMIT)/g"		\
 		>$@
 	chmod +x $@
 
