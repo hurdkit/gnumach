@@ -91,4 +91,6 @@ extern kern_return_t cpu_control(int cpu, const int *info, unsigned int count);
 
 extern void interrupt_stack_alloc(void);
 
+extern void paging_enable(void);
+
 #endif	/* _I386_MP_DESC_H_ */

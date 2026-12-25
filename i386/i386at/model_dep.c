@@ -856,24 +856,7 @@ i386at_init(const struct multiboot2_raw_info *mb2_info)
 	pmap_make_temporary_mapping();
 	pmap_set_page_dir();
 
-#ifndef	MACH_HYP
-	/* Turn paging on.
-	 * Also set the WP bit so that on 486 or better processors
-	 * page-level write protection works in kernel mode.
-	 */
-	set_cr0(get_cr0() & ~(CR0_CD | CR0_NW));
-#if	MACH_LARGEPAGE && !PAE
-	/* PSE first, the direct map page directory entries use large
-	 * pages and would be read as page table pointers without it.
-	 * PAE paging reads them as 2 MiB pages on its own.
-	 */
-	if (CPU_HAS_FEATURE(CPU_FEATURE_PSE))
-		set_cr4(get_cr4() | CR4_PSE);
-#endif	/* MACH_LARGEPAGE */
-	set_cr0(get_cr0() | CR0_PG | CR0_WP);
-	if (CPU_HAS_FEATURE(CPU_FEATURE_PGE))
-		set_cr4(get_cr4() | CR4_PGE);
-#endif	/* MACH_HYP */
+	paging_enable();
 	flush_instr_queue();
 #ifdef	MACH_PV_PAGETABLES
 	pmap_clear_bootstrap_pagetable((void *)boot_info.pt_base);

@@ -96,6 +96,34 @@ interrupt_stack_alloc(void)
 	}
 }
 
+/*
+ * Turn paging on.  Each processor comes here, the first one and later the
+ * others, since all of them have to treat the page tables alike.
+ */
+void
+paging_enable(void)
+{
+#ifndef	MACH_HYP
+	set_cr0(get_cr0() & ~(CR0_CD | CR0_NW));
+#if	MACH_LARGEPAGE && !PAE
+	/* PSE first, the direct map page directory entries use large
+	 * pages and would be read as page table pointers without it.
+	 * PAE paging reads them as 2 MiB pages on its own.
+	 */
+	if (CPU_HAS_FEATURE(CPU_FEATURE_PSE))
+		set_cr4(get_cr4() | CR4_PSE);
+#endif	/* MACH_LARGEPAGE */
+	/* Also set the WP bit so that on 486 or better processors
+	 * page-level write protection works in kernel mode.  Without it,
+	 * copyout stores into pages which its caller may only read, and
+	 * into those which are to be copied first.
+	 */
+	set_cr0(get_cr0() | CR0_PG | CR0_WP);
+	if (CPU_HAS_FEATURE(CPU_FEATURE_PGE))
+		set_cr4(get_cr4() | CR4_PGE);
+#endif	/* MACH_HYP */
+}
+
 #if	NCPUS > 1
 phys_addr_t apboot_addr;
 extern void *apboot, *apbootend;
@@ -212,31 +240,6 @@ void
 interrupt_processor(int cpu)
 {
 	smp_pmap_update(APIC_LOGICAL_ID(cpu));
-}
-
-static void
-paging_enable(void)
-{
-#ifndef MACH_HYP
-    /* Turn paging on.
-     * TODO: Why does setting the WP bit here cause a crash?
-     */
-#if PAE
-    set_cr4(get_cr4() | CR4_PAE);
-#endif
-#if MACH_LARGEPAGE && !PAE
-    /* PSE before paging, the kernel page directory holds large
-     * page entries for the direct map and they would be read as
-     * page table pointers without it.  PAE paging reads them as
-     * 2 MiB pages on its own.  */
-    if (CPU_HAS_FEATURE(CPU_FEATURE_PSE))
-        set_cr4(get_cr4() | CR4_PSE);
-#endif	/* MACH_LARGEPAGE */
-    set_cr0(get_cr0() | CR0_PG /* | CR0_WP */);
-    set_cr0(get_cr0() & ~(CR0_CD | CR0_NW));
-    if (CPU_HAS_FEATURE(CPU_FEATURE_PGE))
-        set_cr4(get_cr4() | CR4_PGE);
-#endif  /* MACH_HYP */
 }
 
 static __attribute__((noreturn)) void
