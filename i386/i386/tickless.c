@@ -32,6 +32,10 @@
 #include <i386/model_dep.h>
 #include <kern/cpu_number.h>
 
+#ifdef LINUX_DEV
+#include <linux/dev/glue/glue.h>
+#endif
+
 #if	NCPUS > 1 && defined(APIC)
 #include <i386/apic.h>
 
