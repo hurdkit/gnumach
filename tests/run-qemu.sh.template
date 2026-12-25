@@ -49,6 +49,9 @@ if which QEMU_BIN >/dev/null ; then
         esac
         exit 12  # missing reboot marker, maybe the kernel crashed
     fi
+    if grep -q 'TEST_SKIP_MARKER' $log; then
+        exit 77  # the test says that it cannot run here
+    fi
 else
     echo "skipping, QEMU_BIN not found"
     exit 77

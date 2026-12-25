@@ -58,9 +58,11 @@ WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 int pitctl_port  = PITCTL_PORT;		/* For 386/20 Board */
 int pitctr0_port = PITCTR0_PORT;	/* For 386/20 Board */
-/* We want PIT 0 in square wave mode */
+/* We want PIT 0 as a rate generator, which pulses its output once a period.
+   In square wave mode QEMU raises the interrupt a second time at the half of
+   the period, and the clock runs twice as fast as it should.  */
 
-int pit0_mode = PIT_C0|PIT_SQUAREMODE|PIT_READMODE ;
+int pit0_mode = PIT_C0|PIT_RATEMODE|PIT_READMODE ;
 
 
 unsigned int clknumb = CLKNUM;		/* interrupt interval for timer 0 */
@@ -155,7 +157,7 @@ pit_oneshot_arm(unsigned int usec)
 }
 
 /*
- * Put channel 0 back into the square wave clkstart left it in, with
+ * Put channel 0 back into the periodic mode clkstart left it in, with
  * the hz derived divisor.  Restores the periodic tick after a
  * one-shot armed by pit_oneshot_arm.
  */

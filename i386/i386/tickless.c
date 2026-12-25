@@ -110,7 +110,7 @@ tk_arm(void)
 	}
 
 	/* Writing the mode 0 control word is what stops the periodic
-	 * square wave, so arming is also the stop.  */
+	 * tick, so arming is also the stop.  */
 	pit_oneshot_arm(usec);
 }
 

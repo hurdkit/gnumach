@@ -109,6 +109,7 @@ MIG_GEN_CC = \
 TEST_START_MARKER = booting-start-of-test
 TEST_SUCCESS_MARKER = gnumach-test-success-and-reboot
 TEST_FAILURE_MARKER = gnumach-test-failure
+TEST_SKIP_MARKER = gnumach-test-skip
 
 TESTCFLAGS = -static -nostartfiles -nolibc \
 	-ffreestanding \
@@ -239,6 +240,7 @@ tests/test-%: tests/test-%.iso $(srcdir)/tests/run-qemu.sh.template
 		    -e "s/TEST_START_MARKER/$(TEST_START_MARKER)/g"	\
 		    -e "s/TEST_SUCCESS_MARKER/$(TEST_SUCCESS_MARKER)/g"	\
 		    -e "s/TEST_FAILURE_MARKER/$(TEST_FAILURE_MARKER)/g"	\
+		    -e "s/TEST_SKIP_MARKER/$(TEST_SKIP_MARKER)/g"		\
 		>$@
 	chmod +x $@
 
@@ -265,6 +267,7 @@ USER_TESTS := \
 	tests/test-threads \
 	tests/test-idle-wakeup \
 	tests/test-intr-port-refs \
+	tests/test-clock-rate \
 	tests/test-thread-state \
 	tests/test-thread-state-fp \
 	tests/test-pte-dirty \
