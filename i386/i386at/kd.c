@@ -78,6 +78,7 @@ WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include <sys/types.h>
 #include <kern/debug.h>
+#include <kern/lock.h>
 #include <kern/mach_clock.h>
 #include <kern/printf.h>
 #include <device/conf.h>
@@ -185,6 +186,7 @@ u_char	kd_nextled	= 0;
  * threads are running.
  */
 boolean_t kd_initialized 	= FALSE;	/* driver initialized? */
+def_simple_lock_data(static, kd_init_lock)	/* held while setting up */
 boolean_t kd_have_sent_command	= FALSE;	/* any command sent yet? */
 unsigned  kd_command_count	= 0;		/* commands sent so far */
 boolean_t kd_extended	= FALSE;
@@ -1110,8 +1112,14 @@ kdinit(void)
 {
 	unsigned char	k_comm;		/* keyboard command byte */
 
-	if (kd_initialized)
+	/* Two processors may open the console's devices for the first time
+	   at once, and each would poll for the other's answers.  All callers
+	   have interrupts off.  */
+	simple_lock(&kd_init_lock);
+	if (kd_initialized) {
+		simple_unlock(&kd_init_lock);
 		return;
+	}
 
 	esc_spt = esc_seq;
 	kd_attr = KA_NORMAL;
@@ -1134,7 +1142,6 @@ kdinit(void)
 	k_comm |= K_CB_ENBLIRQ;		/* enable interrupt */
 	kd_sendcmd(KC_CMD_WRITE);	/* write new ctlr command byte */
 	kd_senddata(k_comm);
-	unmask_irq(KBD_IRQ);
 	kd_initialized = TRUE;
 
 #if	ENABLE_IMMEDIATE_CONSOLE
@@ -1157,8 +1164,17 @@ kdinit(void)
 					   This keeps NUM-LOCK from being
 					   set on the NEC Versa. */
 
+	/* Nothing below talks to the controller, and ttychars() allocates.  */
+	simple_unlock(&kd_init_lock);
+
 	/* Allocate the input buffer.  */
 	ttychars(&kd_tty);
+
+	/* Only now: the controller raises the keyboard interrupt for each
+	   answer polled for above, and the boot processor takes it and reads
+	   the answer.  A processor which polls for it on another one waits
+	   for ever, as spltty() keeps out its own interrupts only.  */
+	unmask_irq(KBD_IRQ);
 }
 
 /*

@@ -273,6 +273,13 @@ USER_TESTS := \
 	tests/test-default-pset-cpus \
 	tests/test-default-pset-cpus-all
 
+# The keyboard and display driver.
+if !PLATFORM_xen
+USER_TESTS += \
+	tests/test-kd-open \
+	tests/test-kd-open-twice
+endif
+
 USER_TESTS_CLEAN = $(subst tests/,clean-,$(USER_TESTS))
 
 # The same checks with two of four processors in the default set, and with
