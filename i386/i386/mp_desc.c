@@ -337,16 +337,11 @@ start_other_cpus(void)
 
 	splhigh();
 
-	/* Disable IOAPIC interrupts (IPIs not affected).
-	 * Clearing this flag is similar to masking all
-	 * IOAPIC interrupts individually.
-	 *
-	 * This is done to prevent IOAPIC interrupts from
-	 * interfering with SMP startup. splhigh() may be enough for BSP,
-	 * but I'm not sure.  We cannot control the lapic
-	 * on APs because we don't have execution on them yet.
+	/* No interrupt is taken while the other processors are started, the
+	 * master being at splhigh.  Its local APIC stays enabled and keeps
+	 * those which arrive.  A disabled one discards them, and KVM's timer
+	 * sends no further tick until the last one is acknowledged.
 	 */
-	lapic_disable();
 
 	/* This is set once for all APs to use */
 	pmap_make_temporary_mapping();
@@ -373,8 +368,5 @@ start_other_cpus(void)
 	for (cpu = 1; cpu < ncpus; cpu++) {
 		interrupt_processor(cpu);
 	}
-
-	/* Re-enable IOAPIC interrupts as per setup */
-	lapic_enable();
 }
 #endif	/* NCPUS > 1 */
