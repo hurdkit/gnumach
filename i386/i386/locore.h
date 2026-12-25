@@ -42,6 +42,13 @@ extern struct recovery recover_table_end[];
 extern struct recovery retry_table[];
 extern struct recovery retry_table_end[];
 
+/*
+ * Page faults which load_nofault and store_nofault report
+ * to their caller.
+ */
+extern struct recovery nofault_table[];
+extern struct recovery nofault_table_end[];
+
 
 extern int call_continuation (continuation_t continuation);
 
@@ -54,6 +61,10 @@ extern int copyout (const void *kernelbuf, void *userbuf, size_t cn);
 extern int copyout32 (const void *kernelbuf, void *userbuf);
 /* copyoutmsg is declared in ipc/copy_user.h (it needs the
  * header-only fast path); do not redeclare it here. */
+
+/* Access a word unless that takes a page fault, see locore.S. */
+extern int load_nofault (const unsigned int *addr, unsigned int *valp);
+extern int store_nofault (unsigned int val, unsigned int *addr);
 
 extern int inst_fetch (int eip, int cs);
 

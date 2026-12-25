@@ -258,10 +258,32 @@ LEXT(retry_table_end)			;\
 	.text
 
 /*
+ * Table for the instructions whose page faults are not handled.
+ */
+#define	NOFAULT_TABLE_START	\
+	.text	4		;\
+DATA(nofault_table)		;\
+	.text
+
+#define	NOFAULT(addr)		\
+	.text	4		;\
+	.quad	9f		;\
+	.quad	addr		;\
+	.text			;\
+9:
+
+#define	NOFAULT_TABLE_END		\
+	.text	4			;\
+	.globl	EXT(nofault_table_end)	;\
+LEXT(nofault_table_end)			;\
+	.text
+
+/*
  * Allocate recovery and retry tables.
  */
 	RECOVER_TABLE_START
 	RETRY_TABLE_START
+	NOFAULT_TABLE_START
 
 /*
  * Timing routines.
@@ -1700,6 +1722,33 @@ ENTRY(copyout32)
 	ret
 
 /*
+ * int load_nofault(const unsigned int *addr, unsigned int *valp);
+ * int store_nofault(unsigned int val, unsigned int *addr);
+ *
+ * Load or store an aligned word at an address of the current task
+ * or at a kernel address.  Return 0 for success.  Return 1 if that
+ * takes a page fault, without handling the fault: these never wait,
+ * so they can be used while holding locks.  The caller has to know
+ * that a user address is one.
+ */
+ENTRY(load_nofault)
+	NOFAULT(nofault_fail)
+	movl	(S_ARG0),%eax
+	movl	%eax,(S_ARG1)
+	xorl	%eax,%eax
+	ret
+
+ENTRY(store_nofault)
+	NOFAULT(nofault_fail)
+	movl	%edi,(S_ARG1)
+	xorl	%eax,%eax
+	ret
+
+nofault_fail:
+	movl	$1,%eax
+	ret
+
+/*
  * int inst_fetch(int eip, int cs);
  *
  * Fetch instruction byte.  Return -1 if invalid address.
@@ -1726,6 +1775,7 @@ _inst_fetch_fault:
  */
 	RECOVER_TABLE_END
 	RETRY_TABLE_END
+	NOFAULT_TABLE_END
 
 
 

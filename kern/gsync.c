@@ -16,12 +16,14 @@
    <http://www.gnu.org/licenses/>.
 */
 
+#include <kern/ast.h>
 #include <kern/gsync.h>
 #include <kern/kmutex.h>
 #include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <kern/list.h>
 #include <kern/mach_clock.h>
+#include <vm/vm_fault.h>
 #include <vm/vm_map.h>
 #include <vm/vm_kern.h>
 #include <machine/locore.h>
@@ -72,6 +74,29 @@ struct vm_args
 {
   vm_object_t obj;
   vm_offset_t off;
+};
+
+/* How the kernel gets at the word of a wait or a wake. All tasks share the
+ * buckets, and we keep the task's map locked while we work with one. So we
+ * must not wait for a page then: its pager may need the same bucket or never
+ * answer, and the fault would lock the map a second time, which waits for ever
+ * if another thread has asked for the write lock in between. The word is only
+ * accessed if that does not fault. If it does, we unlock everything, bring the
+ * page in, and look the address up again. */
+struct gsync_word
+{
+  /* The map in which to fault, and the address there. For the current task
+   * these are its own. The memory of another task is mapped into the kernel
+   * for as long as the call lasts. */
+  vm_map_t map;
+  vm_offset_t addr;
+  vm_prot_t prot;
+  /* What the temporary mapping shows, if there is one. The mapping has a
+   * reference to the object. */
+  struct vm_args va;
+  /* Whether 'thread_abort' ends the attempts. */
+  boolean_t interruptible;
+  unsigned int attempts;
 };
 
 #define GSYNC_NBUCKETS   512
@@ -222,6 +247,115 @@ temp_mapping (struct vm_args *vap, vm_offset_t addr, vm_prot_t prot)
   return (paddr);
 }
 
+static void
+gsync_word_init (struct gsync_word *wp, task_t task, vm_offset_t addr,
+  vm_prot_t prot, boolean_t interruptible)
+{
+  wp->map = task == current_task () ? task->map : kernel_map;
+  wp->addr = addr;
+  wp->prot = prot;
+  wp->va.obj = VM_OBJECT_NULL;
+  wp->va.off = 0;
+  wp->interruptible = interruptible;
+  wp->attempts = 0;
+}
+
+/* Remove the temporary mapping, if there is one. */
+static void
+gsync_word_unmap (struct gsync_word *wp)
+{
+  if (wp->va.obj == VM_OBJECT_NULL)
+    return;
+
+  /* Note that the call to 'vm_map_remove' will unreference
+   * the VM object, so we don't have to do it ourselves.  Remove
+   * the whole page: a part of it would leave the rest of the
+   * mapping, and its references to the object, behind. */
+  vm_offset_t page = trunc_page (wp->addr);
+  vm_map_remove (kernel_map, page, page + PAGE_SIZE);
+  wp->va.obj = VM_OBJECT_NULL;
+}
+
+/* Called whenever an address has to be looked up again. That rarely happens
+ * more than twice, but the page can be taken away each time. We may not have
+ * slept in between, so let others run. */
+static void
+gsync_word_retry (struct gsync_word *wp)
+{
+  if (++wp->attempts > 2)
+    thread_block (thread_no_continuation);
+}
+
+/* Whether to give up on the word, because somebody halts this thread. */
+static boolean_t
+gsync_word_cancelled (const struct gsync_word *wp)
+{
+  thread_t self = current_thread ();
+  return (thread_should_halt (self) && (wp->interruptible || !self->active));
+}
+
+/* Bring in the page of ADDR, which is the address in WP or the one of the
+ * second word. No locks may be held. */
+static kern_return_t
+gsync_word_fault (struct gsync_word *wp, vm_offset_t addr)
+{
+  gsync_word_retry (wp);
+  if (vm_fault (wp->map, trunc_page (addr), wp->prot, FALSE, FALSE,
+      vm_fault_no_continuation) != KERN_SUCCESS)
+    return (KERN_INVALID_ADDRESS);
+
+  /* A fault which was interrupted counts as a success as well. */
+  return (gsync_word_cancelled (wp) ? KERN_INTERRUPTED : KERN_SUCCESS);
+}
+
+/* Look up an address with 'gsync_prepare_key', and store the bucket in
+ * BUCKETP. If WP is not null, it leads to the word at the address afterwards.
+ * The task's map is locked for reading if and only if this succeeds. */
+static kern_return_t
+gsync_prepare_word (task_t task, vm_offset_t addr, int flags,
+  union gsync_key *keyp, struct gsync_word *wp, int *bucketp)
+{
+  while (1)
+    {
+      struct vm_args va;
+      int bucket = gsync_prepare_key (task, addr, flags, keyp, &va);
+
+      if (bucket < 0)
+        return (KERN_INVALID_ADDRESS);
+      else if (wp == 0 || wp->map != kernel_map ||
+          (wp->va.obj == va.obj && wp->va.off == va.off))
+        {
+          vm_object_unlock (va.obj);
+          *bucketp = bucket;
+          return (KERN_SUCCESS);
+        }
+
+      /* There is no temporary mapping yet, or other memory is at the address
+       * by now. Creating one can sleep, so we must not hold any locks. To
+       * prevent the object from going away, we add a reference to it, which
+       * the mapping takes over. */
+      vm_object_reference_locked (va.obj);
+      vm_object_unlock (va.obj);
+      vm_map_unlock_read (task->map);
+      gsync_word_unmap (wp);
+
+      vm_offset_t page = temp_mapping (&va, addr, wp->prot);
+      if (unlikely (page == 0))
+        {
+          /* Make sure to remove the reference we added. */
+          vm_object_deallocate (va.obj);
+          return (KERN_MEMORY_FAILURE);
+        }
+
+      wp->addr = page + (addr & (PAGE_SIZE - 1));
+      wp->va = va;
+
+      gsync_word_retry (wp);
+      if (gsync_word_cancelled (wp))
+        return (KERN_INTERRUPTED);
+    }
+}
+
 kern_return_t gsync_wait (task_t task, vm_offset_t addr,
   unsigned int lo, unsigned int hi, natural_t msec, int flags)
 {
@@ -248,25 +382,26 @@ kern_return_t gsync_wait (task_t task, vm_offset_t addr,
     return (KERN_INVALID_TASK);
   else if (addr % sizeof (int) != 0)
     return (KERN_INVALID_ADDRESS);
+  else if ((flags & GSYNC_QUAD) && addr + 4 >= vm_map_max (task->map))
+    /* The second word is outside of the address space. */
+    return (KERN_INVALID_ADDRESS);
+  else if ((flags & GSYNC_QUAD) && task != current_task () &&
+      trunc_page (addr) != trunc_page (addr + 4))
+    /* We only map one page of another task. */
+    return (KERN_INVALID_ADDRESS);
+
+  struct gsync_word word;
+  gsync_word_init (&word, task, addr, VM_PROT_READ, TRUE);
 
 again:
   ;
   struct gsync_waiter w;
-  struct vm_args va;
-  boolean_t remote = task != current_task ();
-  int bucket = gsync_prepare_key (task, addr, flags, &w.key, &va);
+  int bucket;
+  kern_return_t ret = gsync_prepare_word (task, addr, flags, &w.key,
+    &word, &bucket);
 
-  if (bucket < 0)
-    return (KERN_INVALID_ADDRESS);
-  else if (remote)
-    /* The VM object is returned locked. However, we are about to acquire
-     * a sleeping lock for a bucket, so we must not hold any simple
-     * locks. To prevent this object from going away, we add a reference
-     * to it when requested. */
-    vm_object_reference_locked (va.obj);
-
-  /* We no longer need the lock on the VM object. */
-  vm_object_unlock (va.obj);
+  if (ret != KERN_SUCCESS)
+    goto out;
 
   struct gsync_hbucket *hbp = gsync_buckets + bucket;
   kmutex_lock (&hbp->lock, FALSE);
@@ -275,63 +410,34 @@ again:
    * match the contents of the address. Otherwise, the waiting
    * thread could potentially miss a wakeup. */
 
-  boolean_t equal;
-  if (! remote)
+  unsigned int value[2] = { lo, hi };
+  vm_offset_t missing = word.addr;
+  boolean_t loaded = !load_nofault ((const unsigned int *) missing,
+    &value[0]);
+
+  if (loaded && (flags & GSYNC_QUAD))
     {
-      unsigned int value;
-
-      if (copyin ((const void *) addr, &value, 4))
-	{
-	  vm_map_unlock_read (task->map);
-	  kmutex_unlock (&hbp->lock);
-	  return KERN_INVALID_ADDRESS;
-	}
-
-      equal = (value == lo);
-      if (flags & GSYNC_QUAD)
-	{
-	  if (copyin ((const void *) (addr + 4), &value, 4))
-	    {
-	      vm_map_unlock_read (task->map);
-	      kmutex_unlock (&hbp->lock);
-	      return KERN_INVALID_ADDRESS;
-	    }
-	  equal = equal && (value == hi);
-	}
-    }
-  else
-    {
-      vm_offset_t paddr = temp_mapping (&va, addr, VM_PROT_READ);
-      if (unlikely (paddr == 0))
-        {
-          kmutex_unlock (&hbp->lock);
-          vm_map_unlock_read (task->map);
-          /* Make sure to remove the reference we added. */
-          vm_object_deallocate (va.obj);
-          return (KERN_MEMORY_FAILURE);
-        }
-
-      vm_offset_t off = addr & (PAGE_SIZE - 1);
-      paddr += off;
-
-      equal = ((unsigned int *)paddr)[0] == lo &&
-        ((flags & GSYNC_QUAD) == 0 ||
-         ((unsigned int *)paddr)[1] == hi);
-
-      paddr -= off;
-
-      /* Note that the call to 'vm_map_remove' will unreference
-       * the VM object, so we don't have to do it ourselves. */
-      vm_map_remove (kernel_map, paddr, paddr + PAGE_SIZE);
+      missing += 4;
+      loaded = !load_nofault ((const unsigned int *) missing, &value[1]);
     }
 
   /* Done with the task's map. */
   vm_map_unlock_read (task->map);
 
-  if (! equal)
+  if (unlikely (! loaded))
     {
       kmutex_unlock (&hbp->lock);
-      return (KERN_INVALID_ARGUMENT);
+      ret = gsync_word_fault (&word, missing);
+      if (ret != KERN_SUCCESS)
+        goto out;
+      goto again;
+    }
+
+  if (value[0] != lo || value[1] != hi)
+    {
+      kmutex_unlock (&hbp->lock);
+      ret = KERN_INVALID_ARGUMENT;
+      goto out;
     }
 
   /* Look for the first entry in the hash bucket that
@@ -357,7 +463,8 @@ again:
           /* Budget spent re-probing: real timeout. */
           list_remove (&w.link);
           kmutex_unlock (&hbp->lock);
-          return KERN_TIMEDOUT;
+          ret = KERN_TIMEDOUT;
+          goto out;
         }
       if ((unsigned long) remaining < sub_ticks)
         sub_ticks = (natural_t) remaining;
@@ -370,7 +477,7 @@ again:
   thread_block (thread_no_continuation);
 
   /* We're back. */
-  kern_return_t ret = KERN_SUCCESS;
+  ret = KERN_SUCCESS;
   if (current_thread()->wait_result != THREAD_AWAKENED)
     {
       /* We were interrupted or timed out. */
@@ -399,6 +506,7 @@ again:
     }
 
 out:
+  gsync_word_unmap (&word);
   return (ret);
 }
 
@@ -423,63 +531,44 @@ kern_return_t gsync_wake (task_t task,
   else if (addr % sizeof (int) != 0)
     return (KERN_INVALID_ADDRESS);
 
+  /* 'thread_abort' does not end the attempts to store the value. The caller
+   * would not learn that neither the store nor the wake has happened. */
+  boolean_t mutate = (flags & GSYNC_MUTATE) != 0;
+  struct gsync_word word;
+  gsync_word_init (&word, task, addr, VM_PROT_READ | VM_PROT_WRITE, FALSE);
+
+again:
+  ;
   union gsync_key key;
-  struct vm_args va;
-  int bucket = gsync_prepare_key (task, addr, flags, &key, &va);
+  int bucket;
+  kern_return_t ret = gsync_prepare_word (task, addr, flags, &key,
+    mutate ? &word : 0, &bucket);
 
-  if (bucket < 0)
-    return (KERN_INVALID_ADDRESS);
-  else if (current_task () != task && (flags & GSYNC_MUTATE) != 0)
-    /* See above on why we do this. */
-    vm_object_reference_locked (va.obj);
+  if (ret != KERN_SUCCESS)
+    goto out;
 
-  /* Done with the VM object lock. */
-  vm_object_unlock (va.obj);
-
-  kern_return_t ret = KERN_INVALID_ARGUMENT;
   struct gsync_hbucket *hbp = gsync_buckets + bucket;
 
   kmutex_lock (&hbp->lock, FALSE);
 
-  if (flags & GSYNC_MUTATE)
-    {
-      /* Set the contents of the address to the specified value,
-       * even if we don't end up waking any threads. Note that
-       * the buckets' simple locks give us atomicity. */
-
-      if (task != current_task ())
-        {
-          vm_offset_t paddr = temp_mapping (&va, addr,
-            VM_PROT_READ | VM_PROT_WRITE);
-
-          if (paddr == 0)
-            {
-              kmutex_unlock (&hbp->lock);
-              vm_map_unlock_read (task->map);
-              vm_object_deallocate (va.obj);
-              return (KERN_MEMORY_FAILURE);
-            }
-
-          addr = paddr + (addr & (PAGE_SIZE - 1));
-          *(unsigned int *)addr = val;
-
-          /* Note that the call to 'vm_map_remove' will unreference
-           * the VM object, so we don't have to do it ourselves.  Remove
-           * the whole page: a part of it would leave the rest of the
-           * mapping, and its references to the object, behind. */
-          paddr = trunc_page (addr);
-          vm_map_remove (kernel_map, paddr, paddr + PAGE_SIZE);
-        }
-      else if (copyout (&val, (void *) addr, 4))
-        {
-          kmutex_unlock (&hbp->lock);
-          vm_map_unlock_read (task->map);
-          return KERN_INVALID_ADDRESS;
-        }
-    }
+  /* Set the contents of the address to the specified value,
+   * even if we don't end up waking any threads. Note that
+   * the buckets' simple locks give us atomicity. */
+  boolean_t stored = !mutate ||
+    !store_nofault (val, (unsigned int *) word.addr);
 
   vm_map_unlock_read (task->map);
 
+  if (unlikely (! stored))
+    {
+      kmutex_unlock (&hbp->lock);
+      ret = gsync_word_fault (&word, word.addr);
+      if (ret != KERN_SUCCESS)
+        goto out;
+      goto again;
+    }
+
+  ret = KERN_INVALID_ARGUMENT;
   int found = 0;
   struct list *runp = gsync_find_key (&hbp->entries, &key, &found);
   if (found)
@@ -494,6 +583,9 @@ kern_return_t gsync_wake (task_t task,
     }
 
   kmutex_unlock (&hbp->lock);
+
+out:
+  gsync_word_unmap (&word);
   return (ret);
 }
 
