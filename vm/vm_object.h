@@ -154,7 +154,25 @@ struct vm_object {
 						 * delayed) copy on write */
 	/* boolean_t */		shadowed: 1,	/* Shadow may exist */
 
-	/* boolean_t */		cached: 1;	/* Object is cached */
+	/* boolean_t */		cached: 1,	/* Object is cached */
+	/* boolean_t */		mapped_once:1;	/* No page is seen through two
+						 * mappings: the map entries
+						 * of the object map disjoint
+						 * parts of it, and nothing else
+						 * maps, shadows or copies it.
+						 * Set for new anonymous and
+						 * shadow objects, kept when an
+						 * entry is clipped, cleared by
+						 * vm_object_reference and
+						 * wherever else a second
+						 * mapping, a copy or a shadow
+						 * appears.  A reference held
+						 * only during an operation may
+						 * leave it set if its holder,
+						 * while the object is unlocked,
+						 * uses no page of it which it
+						 * has not made busy.
+						 */
 	queue_chain_t		cached_list;	/* Attachment point for the list
 						 * of objects cached as a result
 						 * of their can_persist value
@@ -178,6 +196,7 @@ extern void		vm_object_collect(vm_object_t);
 extern void		vm_object_terminate(vm_object_t);
 extern vm_object_t	vm_object_allocate(vm_size_t);
 extern void		vm_object_reference(vm_object_t);
+extern void		vm_object_reference_clip(vm_object_t);
 extern void		vm_object_deallocate(vm_object_t);
 extern void		vm_object_pmap_protect(
 	vm_object_t	object,
@@ -191,6 +210,10 @@ extern void		vm_object_pmap_remove(
 	vm_offset_t	start,
 	vm_offset_t	end);
 extern void		vm_object_page_remove(
+	vm_object_t	object,
+	vm_offset_t	start,
+	vm_offset_t	end);
+extern void		vm_object_page_remove_idle(
 	vm_object_t	object,
 	vm_offset_t	start,
 	vm_offset_t	end);
@@ -402,6 +425,7 @@ extern int	vm_object_external_pages;
 static inline int
 vm_object_reference_locked (vm_object_t obj)
 {
+  obj->mapped_once = FALSE;
   return (++obj->ref_count);
 }
 

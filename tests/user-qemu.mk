@@ -255,6 +255,8 @@ USER_TESTS := \
 	tests/test-vm-pager-create \
 	tests/test-vm-pager-port-refs \
 	tests/test-vm-proxy-dead \
+	tests/test-vm-partial-free \
+	tests/test-vm-fault-unmap-race \
 	tests/test-syscalls \
 	tests/test-machmsg \
 	tests/test-vm-proxy \

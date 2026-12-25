@@ -1355,7 +1355,7 @@ void _vm_map_clip_start(
 	if (entry->is_sub_map)
 	 	vm_map_reference(new_entry->object.sub_map);
 	else
-		vm_object_reference(new_entry->object.vm_object);
+		vm_object_reference_clip(new_entry->object.vm_object);
 }
 
 /*
@@ -1405,7 +1405,7 @@ void _vm_map_clip_end(
 	if (entry->is_sub_map)
 	 	vm_map_reference(new_entry->object.sub_map);
 	else
-		vm_object_reference(new_entry->object.vm_object);
+		vm_object_reference_clip(new_entry->object.vm_object);
 }
 
 /*
@@ -1627,6 +1627,7 @@ static void vm_map_pageable_scan(
 					vm_object_allocate(
 						(vm_size_t)(entry->vme_end
 							    - entry->vme_start));
+				entry->object.vm_object->mapped_once = TRUE;
 				entry->offset = (vm_offset_t)0;
 			}
 		}
@@ -2120,18 +2121,25 @@ void vm_map_entry_delete(
 	    } else {
 		pmap_remove(map->pmap, s, e);
 		/*
-		 *	If this object has no pager and our
-		 *	reference to the object is the only
-		 *	one, we can release the deleted pages
-		 *	now.
+		 *	If this object has no pager and nobody else
+		 *	can see the pages of this entry, we can
+		 *	release them now.  That is so if our reference
+		 *	is the only one, or if the other references
+		 *	map other parts of the object.  A fault or a
+		 *	pageout in progress holds busy pages.
 		 */
 		vm_object_lock(object);
 		if ((!object->pager_created) &&
-		    (object->ref_count == 1) &&
 		    (object->paging_in_progress == 0)) {
-			vm_object_page_remove(object,
-				entry->offset,
-				entry->offset + size);
+			if (object->ref_count == 1)
+				vm_object_page_remove(object,
+					entry->offset,
+					entry->offset + size);
+			else if (object->mapped_once)
+				/* Another may be using a page.  */
+				vm_object_page_remove_idle(object,
+					entry->offset,
+					entry->offset + size);
 		}
 		vm_object_unlock(object);
 	    }
@@ -4632,6 +4640,7 @@ vm_map_t vm_map_fork(vm_map_t old_map)
 			vm_object_lock(object);
 			object->use_shared_copy = TRUE;
 			object->ref_count++;
+			object->mapped_once = FALSE;
 			vm_object_unlock(object);
 
 			new_entry = vm_map_entry_create(new_map);
@@ -4963,6 +4972,7 @@ kern_return_t vm_map_lookup(
 
 		entry->object.vm_object = vm_object_allocate(
 				(vm_size_t)(entry->vme_end - entry->vme_start));
+		entry->object.vm_object->mapped_once = TRUE;
 		entry->offset = 0;
 		vm_map_lock_write_to_read(map);
 	}

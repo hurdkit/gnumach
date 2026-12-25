@@ -299,6 +299,7 @@ void vm_object_bootstrap(void)
 	vm_object_template.used_for_pageout = FALSE;
 	vm_object_template.can_persist = FALSE;
 	vm_object_template.cached = FALSE;
+	vm_object_template.mapped_once = FALSE;
 	vm_object_template.internal = TRUE;
 	vm_object_template.temporary = TRUE;
 	vm_object_template.alive = TRUE;
@@ -405,6 +406,26 @@ void vm_object_collect(
  *	Gets another reference to the given object.
  */
 void vm_object_reference(
+	vm_object_t	object)
+{
+	if (object == VM_OBJECT_NULL)
+		return;
+
+	vm_object_lock(object);
+	assert(object->ref_count > 0);
+	object->ref_count++;
+	object->mapped_once = FALSE;
+	vm_object_unlock(object);
+}
+
+/*
+ *	vm_object_reference_clip:
+ *
+ *	Take the reference for the second of the two entries left by
+ *	clipping a map entry.  They map disjoint parts of the object,
+ *	so mapped_once stays as it is.
+ */
+void vm_object_reference_clip(
 	vm_object_t	object)
 {
 	if (object == VM_OBJECT_NULL)
@@ -1273,6 +1294,7 @@ boolean_t vm_object_copy_temporary(
 		assert(object->ref_count > 0);
 		object->ref_count++;
 		object->shadowed = TRUE;
+		object->mapped_once = FALSE;
 		vm_object_unlock(object);
 
 		/*
@@ -1355,6 +1377,7 @@ static kern_return_t vm_object_copy_call(
 
 	assert(src_object->ref_count > 0);
 	src_object->ref_count++;
+	src_object->mapped_once = FALSE;
 	vm_object_paging_begin(src_object);
 	vm_object_unlock(src_object);
 
@@ -1574,6 +1597,7 @@ vm_object_t vm_object_copy_delayed(
 	new_copy->shadowed = TRUE;	/* caller must set needs_copy */
 	assert(src_object->ref_count > 0);
 	src_object->ref_count++;
+	src_object->mapped_once = FALSE;
 	src_object->copy = new_copy;
 
 	/*
@@ -1735,6 +1759,12 @@ void vm_object_shadow(
 	 *	count.
 	 */
 	result->shadow = source;
+	result->mapped_once = TRUE;
+	if (source != VM_OBJECT_NULL) {
+		vm_object_lock(source);
+		source->mapped_once = FALSE;
+		vm_object_unlock(source);
+	}
 	
 	/*
 	 *	Store the offset into the source object,
@@ -2752,10 +2782,11 @@ void vm_object_collapse(
 unsigned int vm_object_page_remove_lookup = 0;
 unsigned int vm_object_page_remove_iterate = 0;
 
-void vm_object_page_remove(
+static void vm_object_page_remove_range(
 	vm_object_t	object,
 	vm_offset_t	start,
-	vm_offset_t	end)
+	vm_offset_t	end,
+	boolean_t	keep_busy)
 {
 	vm_page_t	p, next;
 
@@ -2772,7 +2803,7 @@ void vm_object_page_remove(
 
 		for (; start < end; start += PAGE_SIZE) {
 			p = vm_page_lookup(object, start);
-			if (p != VM_PAGE_NULL) {
+			if (p != VM_PAGE_NULL && !(keep_busy && p->busy)) {
 				if (!p->fictitious)
 					pmap_page_protect(p->phys_addr,
 							  VM_PROT_NONE);
@@ -2785,7 +2816,8 @@ void vm_object_page_remove(
 		p = (vm_page_t) queue_first(&object->memq);
 		while (!queue_end(&object->memq, (queue_entry_t) p)) {
 			next = (vm_page_t) queue_next(&p->listq);
-			if ((start <= p->offset) && (p->offset < end)) {
+			if ((start <= p->offset) && (p->offset < end) &&
+			    !(keep_busy && p->busy)) {
 				if (!p->fictitious)
 				    pmap_page_protect(p->phys_addr,
 						      VM_PROT_NONE);
@@ -2794,6 +2826,26 @@ void vm_object_page_remove(
 			p = next;
 		}
 	}
+}
+
+void vm_object_page_remove(
+	vm_object_t	object,
+	vm_offset_t	start,
+	vm_offset_t	end)
+{
+	vm_object_page_remove_range(object, start, end, FALSE);
+}
+
+/*
+ *	The same, but leaving busy pages alone: for an object which
+ *	others refer to, somebody may be working on such a page.
+ */
+void vm_object_page_remove_idle(
+	vm_object_t	object,
+	vm_offset_t	start,
+	vm_offset_t	end)
+{
+	vm_object_page_remove_range(object, start, end, TRUE);
 }
 
 /*
