@@ -703,7 +703,8 @@ mach_port_deallocate(
 		if (ip_active(port)) {
 			assert(port->ip_srights > 0);
 			if (IE_BITS_UREFS(bits) > 1) {
-				entry->ie_bits = bits - 1; /* decrement urefs */
+				if (!MACH_PORT_UREFS_TOPPED(IE_BITS_UREFS(bits)))
+					entry->ie_bits = bits - 1; /* decrement urefs */
 				ip_unlock(port);
 				is_write_unlock(space);
 				counter(c_port_dealloc_fast++);
