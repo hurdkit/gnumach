@@ -30,6 +30,7 @@
 #include <vm/vm_kern.h>
 #include <kern/printf.h>
 #include <kern/kalloc.h>
+#include <kern/lock.h>
 
 /*
  * Period of HPET timer in nanoseconds
@@ -482,7 +483,12 @@ lapic_eoi(void)
 /* High precision clock reads for mach_clock, see kern/mach_clock.h.
    The 32 bit main counter wraps after a few tens of seconds, the
    wrap extended nanosecond base renews on every read so callers see
-   one monotonic value as long as no read gap outlasts a full wrap.  */
+   one monotonic value as long as no read gap outlasts a full wrap.
+   Reading the counter and extending the base are one step under
+   hpet_lock: a reader which is overtaken in between, by the clock
+   interrupt or another processor, would take the difference to the
+   later reading for a whole round of the counter.  */
+def_simple_lock_irq_data(static, hpet_lock)
 static uint32_t hpet_ns_last;
 static uint64_t hpet_ns_base;
 
@@ -567,9 +573,16 @@ hpet_mdelay(uint32_t ms)
 uint64_t
 hpet_clock_read_ns(void)
 {
-    uint32_t now = HPET32(HPET_COUNTER);
+    uint32_t now;
+    uint64_t ns;
+    spl_t s;
 
+    s = simple_lock_irq(&hpet_lock);
+    now = HPET32(HPET_COUNTER);
     hpet_ns_base += (uint64_t)(now - hpet_ns_last) * hpet_period_nsec;
     hpet_ns_last = now;
-    return hpet_ns_base;
+    ns = hpet_ns_base;
+    simple_unlock_irq(s, &hpet_lock);
+
+    return ns;
 }
