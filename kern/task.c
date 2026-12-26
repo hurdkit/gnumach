@@ -245,27 +245,70 @@ task_create_kernel(
 void task_deallocate(
 	task_t	task)
 {
-	int c;
 	processor_set_t pset;
 
 	if (task == TASK_NULL)
 		return;
 
+	/*
+	 *	First, check for new count > 0 (the common case).
+	 *	Only the task needs to be locked.
+	 */
 	task_lock(task);
-	c = --(task->ref_count);
-	task_unlock(task);
-	if (c != 0)
+	if (--task->ref_count > 0) {
+		task_unlock(task);
 		return;
+	}
+
+	/*
+	 *	Count is zero.  However, the processor set's task list has
+	 *	an implicit reference to the task, and may make new ones.
+	 *	Its lock also dominates the task lock.  To check for this,
+	 *	we temporarily restore the one task reference, unlock the
+	 *	task, and then lock both in the proper order, as
+	 *	thread_deallocate does.
+	 */
+	task->ref_count = 1;
+	pset = task->processor_set;
+	task_unlock(task);
+
+	pset_lock(pset);
+
+#if	MACH_HOST
+	/*
+	 *	The task might have moved.
+	 */
+	while (pset != task->processor_set) {
+	    pset_unlock(pset);
+	    task_lock(task);
+	    pset = task->processor_set;
+	    task_unlock(task);
+	    pset_lock(pset);
+	}
+#endif	/* MACH_HOST */
+
+	task_lock(task);
+	if (--task->ref_count > 0) {
+		/*
+		 *	The processor set made an extra reference.
+		 */
+		task_unlock(task);
+		pset_unlock(pset);
+		return;
+	}
+
+	/*
+	 *	Task has no references - we can remove it.
+	 */
+	pset_remove_task(pset, task);
+	task_unlock(task);
+	pset_unlock(pset);
+	pset_deallocate(pset);
 
 	machine_task_terminate (task);
 
 	eml_task_deallocate(task);
 
-	pset = task->processor_set;
-	pset_lock(pset);
-	pset_remove_task(pset,task);
-	pset_unlock(pset);
-	pset_deallocate(pset);
 	vm_map_deallocate(task->map);
 	is_release(task->itk_space);
 	kmem_cache_free(&task_cache, (vm_offset_t) task);
