@@ -77,6 +77,8 @@ struct timeout {
 	timer_func_t	*fcn;		/* function to call */
 	void *		param;		/* with this parameter */
 	unsigned long	t_time;		/* expiration time, in ticks elapsed from boot */
+	uint64_t	t_deadline;	/* nanoseconds since boot before which it
+					   does not expire, 0: at t_time */
 	unsigned char	set;		/* active | pending | allocated from pool */
 };
 
@@ -101,6 +103,12 @@ extern void set_timeout(
    unsigned int interval);
 extern boolean_t reset_timeout(timeout_t t);
 
+/* Timeouts which are given in milliseconds: they expire at the first
+   tick at or after their time.  */
+extern void set_timeout_msec (timeout_t t, uint32_t msec);
+extern uint64_t timeout_deadline (uint32_t msec);
+extern boolean_t timeout_due (uint64_t deadline);
+
 #define	set_timeout_setup(t,fcn,param,interval)		\
 	((t)->fcn = (fcn),				\
 	 (t)->param = (param),				\
@@ -122,6 +130,13 @@ extern void clock_catchup (void);
    style interval offset, or -1 when none is visible within the
    horizon.  */
 extern int timeout_next_tick (void);
+
+/* The tick stops; master CPU only.  */
+extern void timeout_tick_stops (void);
+
+/* The ticks since boot, those not yet counted while the tick is
+   stopped included, rounded up: what a deadline is reckoned from.  */
+extern unsigned long timeout_ticks_now (void);
 
 /*
  * Record a timestamp in STAMP.  Records values in the boot-time clock

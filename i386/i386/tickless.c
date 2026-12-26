@@ -171,7 +171,7 @@ tickless_machine_idle(void)
 		}
 #endif
 
-		tickless_active = 1;	/* publish before the arming */
+		timeout_tick_stops();	/* publish before the arming */
 		tk_arm();
 	}
 	else
