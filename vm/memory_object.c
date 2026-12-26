@@ -1054,7 +1054,8 @@ ipc_port_t	memory_manager_default_reference(void)
  *	Routine:	memory_manager_default_port
  *	Purpose:
  *		Returns true if the receiver for the port
- *		is the default memory manager.
+ *		is the default memory manager.  The port of an
+ *		object whose memory manager has died is IP_NULL.
  *
  *		This is a hack to let ds_read_done
  *		know when it should keep memory wired.
@@ -1067,7 +1068,7 @@ boolean_t	memory_manager_default_port(const ipc_port_t port)
 
 	simple_lock(&memory_manager_default_lock);
 	current = memory_manager_default;
-	if (IP_VALID(current)) {
+	if (IP_VALID(current) && IP_VALID(port)) {
 		/*
 		 *	There is no point in bothering to lock
 		 *	both ports, which would be painful to do.

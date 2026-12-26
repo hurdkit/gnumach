@@ -253,6 +253,7 @@ USER_TESTS := \
 	tests/test-mach_port \
 	tests/test-vm \
 	tests/test-vm-pager-create \
+	tests/test-vm-pager-dead \
 	tests/test-vm-pager-port-refs \
 	tests/test-vm-proxy-dead \
 	tests/test-syscalls \

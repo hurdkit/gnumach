@@ -1358,6 +1358,9 @@ restart:
      * lock the map again. Instead, the page isn't double paged
      * and vm_pageout_setup wires the page down, trusting the
      * default pager as for internal pages.
+     *
+     * If the external pager has died, the pageout request fails, and the
+     * page is released. There is nothing left to be double paged then.
      */
 
     assert(!page->laundry);
@@ -1365,6 +1368,7 @@ restart:
 
     if (object->internal || !alloc_paused ||
         ! IP_VALID(memory_manager_default) ||
+        ! IP_VALID(object->pager) ||
         memory_manager_default_port(object->pager)) {
         double_paging = FALSE;
     } else {
