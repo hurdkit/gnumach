@@ -116,7 +116,16 @@ struct vm_page {
 			free:1,		/* page is on free list (P) */
 			reference:1,	/* page has been used (P) */
 			external:1,	/* page in external object (P) */
-			busy:1,		/* page is in transit (O) */
+			:0;
+
+	/*
+	 *	Changing one flag writes the others next to it as well.
+	 *	Two processors which hold different locks would undo each
+	 *	other's changes, so the flags with the lock on the object
+	 *	need a word of their own.
+	 */
+	unsigned int
+	/* boolean_t */	busy:1,		/* page is in transit (O) */
 			wanted:1,	/* someone is waiting for page (O) */
 			tabled:1,	/* page is in VP table (O) */
 			fictitious:1,	/* Physical page doesn't exist (O) */

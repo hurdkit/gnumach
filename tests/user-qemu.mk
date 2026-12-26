@@ -253,6 +253,7 @@ USER_TESTS := \
 	tests/test-mach_port \
 	tests/test-vm \
 	tests/test-vm-pager-create \
+	tests/test-vm-page-flags \
 	tests/test-vm-pager-port-refs \
 	tests/test-vm-proxy-dead \
 	tests/test-syscalls \
@@ -283,9 +284,14 @@ tests/test-default-pset-cpus: QEMU_SMP = 4
 tests/test-default-pset-cpus.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-default-pset-cpus-all.iso: GNUMACH_ARGS += default_pset_cpus=100
 
-# In these, two threads use the same port at a time.
+# With much more memory an i686 kernel has another segment, and the pageout
+# daemon can rest as soon as it has moved pages from there.
+tests/test-vm-page-flags: QEMU_OPTS += -m 512
+
+# In these, two threads use the same port or the same pages at a time.
 tests/test-vm-pager-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-intr-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2
+tests/test-vm-page-flags.iso: GNUMACH_ARGS += default_pset_cpus=2
 
 #
 # helpers for interactive test run and debug
