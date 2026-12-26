@@ -2392,20 +2392,16 @@ ipc_kmsg_copyout_object(
  *	assume-locked copyout (which may allocate entries, still
  *	under the held lock, as ipc_object_copyout always did).
  *
- *	On failure the right is not destroyed here and *namep is
- *	left untouched: destroying under the space lock would let a
- *	receive-right teardown send notifications, wake blocked
- *	senders and drain queues while holding it.  The caller
- *	(ipc_kmsg_copyout_body) records the object in a deferred
- *	list allocated before locking and destroys it after
- *	unlocking.  The return value still distinguishes the
- *	delivered name the caller must rewrite into the slot after
- *	the destroy: SUCCESS with a dead object delivers DEAD (the
- *	null-named success of the unlocked helper, preserved here),
- *	IPC_KERNEL/SPACE deliver NULL.  Comparing the untouched
- *	*namep slot against the object pointer is how the caller
- *	tells failure (slot unchanged) from success (slot holds a
- *	name or an invalid encoding).
+ *	*copied says whether *namep was written.  If it was not, the
+ *	right is still the caller's and is not destroyed here:
+ *	destroying under the space lock would let a receive-right
+ *	teardown send notifications, wake blocked senders and drain
+ *	queues while holding it.  The caller (ipc_kmsg_copyout_body)
+ *	records the object in a deferred list and destroys it after
+ *	unlocking.  The return value still distinguishes the name
+ *	the caller must then give the receiver: SUCCESS with a dead
+ *	object delivers DEAD (the null-named success of the unlocked
+ *	helper, preserved here), IPC_KERNEL/SPACE deliver NULL.
  */
 
 mach_msg_return_t
@@ -2413,8 +2409,11 @@ ipc_kmsg_copyout_object_locked(
 	ipc_space_t 		space,
 	ipc_object_t 		object,
 	mach_msg_type_name_t 	msgt_name,
-	mach_port_name_t 	*namep)
+	mach_port_name_t 	*namep,
+	boolean_t 		*copied)
 {
+	*copied = TRUE;
+
 	if (!IO_VALID(object)) {
 		*namep = invalid_port_to_name((mach_port_t)object);
 		return MACH_MSG_SUCCESS;
@@ -2431,6 +2430,7 @@ ipc_kmsg_copyout_object_locked(
 					      TRUE, namep);
 	if (kr != KERN_SUCCESS) {
 		assert(IO_VALID(object));
+		*copied = FALSE;
 		if (kr == KERN_INVALID_CAPABILITY)
 			return MACH_MSG_SUCCESS;
 		else if (kr == KERN_RESOURCE_SHORTAGE)
@@ -2576,19 +2576,14 @@ ipc_kmsg_copyout_body(
 					for (i = 0; i < number; i++) {
 						ipc_object_t object = objects[i];
 						mach_msg_return_t omr;
+						boolean_t copied;
 
 						omr = ipc_kmsg_copyout_object_to_port_locked(
 							space, object, name,
-							(mach_port_t *)&objects[i]);
+							(mach_port_t *)&objects[i],
+							&copied);
 						mr |= omr;
-						/* Failure leaves the slot
-						 * holding the object pointer
-						 * (see the helper); success
-						 * leaves a name/invalid
-						 * encoding. */
-						if (IO_VALID(object) &&
-						    ((mach_port_t) objects[i] ==
-						     (mach_port_t) object)) {
+						if (!copied) {
 							mach_port_name_t deliver =
 								(omr == MACH_MSG_SUCCESS) ?
 								MACH_PORT_NAME_DEAD :
