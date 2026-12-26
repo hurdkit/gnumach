@@ -264,6 +264,7 @@ USER_TESTS := \
 	tests/test-task \
 	tests/test-threads \
 	tests/test-idle-wakeup \
+	tests/test-low-memory \
 	tests/test-intr-port-refs \
 	tests/test-thread-state \
 	tests/test-thread-state-fp \
@@ -282,6 +283,9 @@ USER_TESTS_CLEAN = $(subst tests/,clean-,$(USER_TESTS))
 tests/test-default-pset-cpus: QEMU_SMP = 4
 tests/test-default-pset-cpus.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-default-pset-cpus-all.iso: GNUMACH_ARGS += default_pset_cpus=100
+
+# How soon the kernel uses which memory depends on how much there is.
+tests/test-low-memory: QEMU_OPTS += -m 256
 
 # In these, two threads use the same port at a time.
 tests/test-vm-pager-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2

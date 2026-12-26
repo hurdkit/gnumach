@@ -822,6 +822,16 @@ i386at_init(const struct multiboot2_raw_info *mb2_info)
 #else /* MACH_XEN */
 	extern char _start[], _end[];
 
+#if defined(__x86_64__) && NCPUS > 1
+	/*
+	 * The boot section lies in front of _start.  Later the other
+	 * processors start with its code, and write page tables into it.
+	 */
+	extern char boot_start[];
+
+	biosmem_register_boot_data((vm_offset_t) boot_start,
+				   _kvtophys(&_start), FALSE);
+#endif
 	biosmem_register_boot_data(_kvtophys(&_start), _kvtophys(&_end), FALSE);
 
 	if (mb2_info == NULL)
