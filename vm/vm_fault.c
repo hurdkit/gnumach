@@ -389,6 +389,17 @@ vm_fault_return_t vm_fault_page(
 				kern_return_t	wait_result;
 
 				PAGE_ASSERT_WAIT(m, interruptible);
+
+				/*
+				 *	Give up the busy page left in the
+				 *	first object.  If this thread is
+				 *	suspended before it runs again, it
+				 *	would keep that page from everybody
+				 *	who shares the object.
+				 */
+				if (first_m != VM_PAGE_NULL)
+					goto block_and_backoff;
+
 				vm_object_unlock(object);
 				/*
 				 *	Allocate resume state unlocked, before
@@ -1184,7 +1195,12 @@ vm_fault_return_t vm_fault_page(
 		thread_block((void (*)()) 0);
 	}
     after_block_and_backoff:
-	if (current_thread()->wait_result == THREAD_AWAKENED)
+	/*
+	 *	THREAD_RESTART comes from a fault which pushed the page
+	 *	we waited for to a copy object: start again, too.
+	 */
+	if (current_thread()->wait_result == THREAD_AWAKENED ||
+	    current_thread()->wait_result == THREAD_RESTART)
 		return VM_FAULT_RETRY;
 	else
 		return VM_FAULT_INTERRUPTED;

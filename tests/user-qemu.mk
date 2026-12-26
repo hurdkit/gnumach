@@ -254,6 +254,7 @@ USER_TESTS := \
 	tests/test-vm \
 	tests/test-vm-pager-create \
 	tests/test-vm-pager-port-refs \
+	tests/test-vm-fault-suspend \
 	tests/test-vm-proxy-dead \
 	tests/test-syscalls \
 	tests/test-machmsg \
