@@ -263,6 +263,7 @@ USER_TESTS := \
 	tests/test-oolports \
 	tests/test-task \
 	tests/test-threads \
+	tests/test-thread-times \
 	tests/test-idle-wakeup \
 	tests/test-intr-port-refs \
 	tests/test-thread-state \

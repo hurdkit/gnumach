@@ -1598,7 +1598,7 @@ kern_return_t thread_info(
 	    if (*thread_info_count == THREAD_BASIC_INFO_COUNT) {
 		/* Copy new time_value64_t fields */
 		basic_info->user_time64 = user_time;
-		basic_info->system_time64 = user_time;
+		basic_info->system_time64 = system_time;
 		basic_info->creation_time64 = creation_time;
 	    }
 
