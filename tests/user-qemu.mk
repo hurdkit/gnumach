@@ -252,6 +252,9 @@ tests/test-vm-copy-release.iso: GNUMACH_ARGS += default_pset_cpus=2
 # In this one, tasks end while another thread lists them.
 tests/test-task-list-race.iso: GNUMACH_ARGS += default_pset_cpus=2
 
+# Here the two threads of a task have to run at the same time.
+tests/test-task-end-held.iso: GNUMACH_ARGS += default_pset_cpus=100
+
 tests/test-%: tests/test-%.iso $(srcdir)/tests/run-qemu.sh.template
 	< $(srcdir)/tests/run-qemu.sh.template			\
 		sed -e "s|TESTNAME|$(subst tests/test-,,$@)|g"	\
@@ -347,6 +350,7 @@ USER_TESTS := \
 	tests/test-vm-page-flags \
 	tests/test-thread-self-state-fp \
 	tests/test-thread-wait-race \
+	tests/test-task-end-held \
 	tests/test-uninterruptible-aging \
 	tests/test-vm-evict-collapse \
 	tests/test-thread-abort-race \

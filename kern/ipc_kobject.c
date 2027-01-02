@@ -43,6 +43,7 @@
 #include <mach/mig_errors.h>
 #include <mach/notify.h>
 #include <kern/ipc_kobject.h>
+#include <kern/task.h>
 #include <ipc/ipc_object.h>
 #include <ipc/ipc_kmsg.h>
 #include <ipc/ipc_port.h>
@@ -250,6 +251,7 @@ ipc_kobject_server(ipc_kmsg_t request)
 
 		request->ikm_header.msgh_local_port = MACH_PORT_NULL;
 		ipc_kmsg_destroy(request);
+		task_call_failed();
 	}
 
 	if (kr == MIG_NO_REPLY) {

@@ -83,6 +83,7 @@ struct thread {
 			unsigned	state:16;
 			unsigned	wake_active:1;
 			unsigned	active:1;
+			unsigned	ends_task:1;
 		};
 		event_t	event_key;
 /* These keys can be used with thread_wakeup and friends.  */
@@ -228,6 +229,8 @@ struct thread {
 	/* Ast/Halt data structures */
 	/* Defined above */
 	/* boolean_t	active;		   how alive is the thread */
+	/* boolean_t	ends_task;	   terminates its own task: a hold is
+					   counted, but does not stop it */
 	int		ast;    	/* ast's needed.  See ast.h */
 
 	/* Processor data structures */

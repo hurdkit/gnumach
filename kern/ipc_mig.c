@@ -713,6 +713,8 @@ kern_return_t syscall_task_terminate(mach_port_name_t task)
 
 	result = task_terminate(t);
 	task_deallocate(t);
+	if (result != KERN_SUCCESS)
+		task_call_failed();
 
 	return result;
 }
