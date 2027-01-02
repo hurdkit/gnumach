@@ -261,8 +261,7 @@ kern_return_t vm_write(
 	if (map == VM_MAP_NULL)
 		return KERN_INVALID_ARGUMENT;
 
-	return vm_map_copy_overwrite(map, address, (vm_map_copy_t) data,
-				     FALSE /* interruptible XXX */);
+	return vm_map_copy_overwrite(map, address, (vm_map_copy_t) data);
 }
 
 kern_return_t vm_copy(
@@ -282,8 +281,7 @@ kern_return_t vm_copy(
 	if (kr != KERN_SUCCESS)
 		return kr;
 
-	kr = vm_map_copy_overwrite(map, dest_address, copy,
-				   FALSE /* interruptible XXX */);
+	kr = vm_map_copy_overwrite(map, dest_address, copy);
 	if (kr != KERN_SUCCESS) {
 		vm_map_copy_discard(copy);
 		return kr;

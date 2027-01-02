@@ -2874,34 +2874,21 @@ vm_map_copy_t		*copy_result)	/* OUT */
  *		memory management interface currently does not
  *		provide any optimizations.
  *
- *		Once a page of permanent memory has been overwritten,
- *		it is impossible to interrupt this function; otherwise,
- *		the call would be neither atomic nor location-independent.
- *		The kernel-state portion of a user thread must be
- *		interruptible.
- *
- *		It may be expensive to forward all requests that might
- *		overwrite permanent memory (vm_write, vm_copy) to
- *		uninterruptible kernel threads.  This routine may be
- *		called by interruptible threads; however, success is
- *		not guaranteed -- if the request cannot be performed
- *		atomically and interruptibly, an error indication is
- *		returned.
+ *		While a page of permanent memory is copied, the copy waits
+ *		for that page in a way that can be interrupted; the thread
+ *		can be suspended where it waits, or aborted.  If the copy
+ *		is interrupted, the pages before that point have been
+ *		overwritten; the caller can repeat the call for the rest.
  */
 kern_return_t vm_map_copy_overwrite(
 	vm_map_t	dst_map,
 	vm_offset_t	dst_addr,
-	vm_map_copy_t	copy,
-	boolean_t	interruptible)
+	vm_map_copy_t	copy)
 {
 	vm_size_t	size;
 	vm_offset_t	start;
 	vm_map_entry_t	tmp_entry;
 	vm_map_entry_t	entry;
-
-	boolean_t	contains_permanent_objects = FALSE;
-
-	interruptible = FALSE;	/* XXX */
 
 	/*
 	 *	Check for null copy object.
@@ -2981,26 +2968,8 @@ start_pass_1:
 		}
 
 
-		/*
-		 *	Check for permanent objects in the destination.
-		 */
-
-		if ((entry->object.vm_object != VM_OBJECT_NULL) &&
-			   !entry->object.vm_object->temporary)
-			contains_permanent_objects = TRUE;
-
 		size -= sub_size;
 		entry = next;
-	}
-
-	/*
-	 *	If there are permanent objects in the destination, then
-	 *	the copy cannot be interrupted.
-	 */
-
-	if (interruptible && contains_permanent_objects) {
-		vm_map_unlock(dst_map);
-		return(KERN_FAILURE);	/* XXX */
 	}
 
 	/*
@@ -3167,8 +3136,7 @@ start_pass_1:
 					dst_object,
 					dst_offset,
 					dst_map,
-					&version,
-					FALSE /* XXX interruptible */ );
+					&version);
 
 			/*
 			 *	Release the object reference

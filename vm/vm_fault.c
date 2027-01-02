@@ -1922,6 +1922,57 @@ static void vm_fault_copy_cleanup(
 }
 
 /*
+ *	Routine:	vm_fault_copy_source_in_memory
+ *	Purpose:
+ *		Whether the source page of a copy is in memory and not
+ *		busy: look in its object, and in the objects below it
+ *		while the fault would not ask this object's pager, under
+ *		their locks.
+ *	Results:
+ *		TRUE if the page was found and is not busy or absent.
+ */
+
+static boolean_t vm_fault_copy_source_in_memory(
+	vm_object_t	src_object,
+	vm_offset_t	src_offset)
+{
+	vm_object_t	object;
+	vm_offset_t	offset;
+	vm_page_t	m;
+	boolean_t	in_memory;
+
+	object = src_object;
+	offset = src_offset;
+	vm_object_lock(object);
+	for (;;) {
+		m = vm_page_lookup(object, offset);
+		if (m != VM_PAGE_NULL
+		    || object->shadow == VM_OBJECT_NULL)
+			break;
+		if (object->pager_created
+#if	MACH_PAGEMAP
+		    && vm_external_state_get(object->existence_info,
+				offset + object->paging_offset)
+		       != VM_EXTERNAL_STATE_ABSENT
+#endif	/* MACH_PAGEMAP */
+		    )
+			break;
+		offset += object->shadow_offset;
+		{
+			vm_object_t	next = object->shadow;
+
+			vm_object_lock(next);
+			vm_object_unlock(object);
+			object = next;
+		}
+	}
+	in_memory = (m != VM_PAGE_NULL
+		     && !m->busy && !m->absent);
+	vm_object_unlock(object);
+	return in_memory;
+}
+
+/*
  *	Routine:	vm_fault_copy
  *
  *	Purpose:
@@ -1931,6 +1982,13 @@ static void vm_fault_copy_cleanup(
  *		Before actually copying a page, the version associated with
  *		the destination address map wil be verified.
  *
+ *		The destination's page is taken before the source's page,
+ *		so that nothing is held while this call waits for the
+ *		destination's page; a source's page which is not in memory
+ *		is faulted in and given up again before that.  The waits
+ *		for a page can be interrupted: the thread can be suspended
+ *		where it waits, or aborted.
+ *
  *	In/out conditions:
  *		The caller must hold a reference, but not a lock, to
  *		each of the source and destination objects and to the
@@ -1938,10 +1996,11 @@ static void vm_fault_copy_cleanup(
  *
  *	Results:
  *		Returns KERN_SUCCESS if no errors were encountered in
- *		reading or writing the data.  Returns KERN_INTERRUPTED if
- *		the operation was interrupted (only possible if the
- *		"interruptible" argument is asserted).  Other return values
- *		indicate a permanent error in copying the data.
+ *		reading or writing the data.  Returns KERN_ABORTED if the
+ *		operation was interrupted while it waited for a page: the
+ *		pages before that point have been copied, and the call can
+ *		be made again for the rest.  Other return values indicate
+ *		a permanent error in copying the data.
  *
  *		The actual amount of data copied will be returned in the
  *		"copy_size" argument.  In the event that the destination map
@@ -1955,8 +2014,7 @@ kern_return_t	vm_fault_copy(
 	vm_object_t	dst_object,
 	vm_offset_t	dst_offset,
 	vm_map_t	dst_map,
-	vm_map_version_t *dst_version,
-	boolean_t	interruptible)
+	vm_map_version_t *dst_version)
 {
 	vm_page_t		result_page;
 	vm_prot_t		prot;
@@ -1980,6 +2038,116 @@ kern_return_t	vm_fault_copy(
 	amount_done = 0;
 	do { /* while (amount_done != *src_size) */
 
+	    /*
+	     *	Both are the same page of the same object: there is
+	     *	nothing to copy.  Going on would wait for the page
+	     *	which this copy keeps busy itself.
+	     *
+	     *	If the source's page is not in memory, bring it in now
+	     *	and give it up again, before the destination's page is
+	     *	taken: this wait can be long (a pager), and nothing may
+	     *	be held while the thread waits.  The copy below then
+	     *	finds the page in memory, unless it went in between.
+	     */
+
+	    if (src_object != VM_OBJECT_NULL
+		&& src_object == dst_object
+		&& src_offset == dst_offset) {
+		amount_done += PAGE_SIZE;
+		src_offset += PAGE_SIZE;
+		dst_offset += PAGE_SIZE;
+		continue;
+	    }
+
+	    if (src_object != VM_OBJECT_NULL) {
+		if (!vm_fault_copy_source_in_memory(src_object, src_offset)) {
+		    vm_fault_return_t result;
+
+		    vm_object_lock(src_object);
+		    for (;;) {
+			vm_object_paging_begin(src_object);
+			prot = VM_PROT_READ;
+			result = vm_fault_page(src_object, src_offset,
+					VM_PROT_READ, FALSE, TRUE,
+					&prot, &result_page, &src_top_page,
+					FALSE, (void (*)()) 0);
+			if (result == VM_FAULT_SUCCESS)
+				break;
+			switch (result) {
+				case VM_FAULT_RETRY:
+					vm_object_lock(src_object);
+					continue;
+				case VM_FAULT_INTERRUPTED:
+					RETURN(KERN_ABORTED);
+				case VM_FAULT_MEMORY_SHORTAGE:
+					VM_PAGE_WAIT((void (*)()) 0);
+					vm_object_lock(src_object);
+					continue;
+				case VM_FAULT_FICTITIOUS_SHORTAGE:
+					vm_page_more_fictitious();
+					vm_object_lock(src_object);
+					continue;
+				case VM_FAULT_MEMORY_ERROR:
+					return(KERN_MEMORY_ERROR);
+			}
+		    }
+		    vm_object_unlock(result_page->object);
+		    vm_fault_copy_cleanup(result_page, src_top_page);
+		}
+	    }
+
+	    RetryDestinationFault: ;
+
+		prot = VM_PROT_WRITE;
+
+		vm_object_lock(dst_object);
+		vm_object_paging_begin(dst_object);
+
+		switch (vm_fault_page(dst_object, dst_offset, VM_PROT_WRITE,
+				FALSE, TRUE,
+				&prot, &result_page, &dst_top_page,
+				FALSE, (void (*)()) 0)) {
+
+			case VM_FAULT_SUCCESS:
+				break;
+			case VM_FAULT_RETRY:
+				goto RetryDestinationFault;
+			case VM_FAULT_INTERRUPTED:
+				RETURN(KERN_ABORTED);
+			case VM_FAULT_MEMORY_SHORTAGE:
+				VM_PAGE_WAIT((void (*)()) 0);
+				goto RetryDestinationFault;
+			case VM_FAULT_FICTITIOUS_SHORTAGE:
+				vm_page_more_fictitious();
+				goto RetryDestinationFault;
+			case VM_FAULT_MEMORY_ERROR:
+				return(KERN_MEMORY_ERROR);
+		}
+		assert ((prot & VM_PROT_WRITE) != VM_PROT_NONE);
+
+		dst_page = result_page;
+
+		old_copy_object = dst_page->object->copy;
+
+		vm_object_unlock(dst_page->object);
+
+		/*
+		 *	The destination's page is held and busy now: the
+		 *	source's page must not be busy or absent, or the
+		 *	copy would wait for it while keeping the destination
+		 *	busy.  Give the destination's page up and begin this
+		 *	page again at the top, where nothing is held.  Of
+		 *	two copies of pages of one object which cross
+		 *	each other, the one that took its destination second
+		 *	finds the other's source busy and gives way.
+		 */
+
+		if (src_object != VM_OBJECT_NULL
+		    && !vm_fault_copy_source_in_memory(src_object, src_offset)) {
+			vm_fault_copy_cleanup(dst_page, dst_top_page);
+			continue;
+		}
+
 	    RetrySourceFault: ;
 
 		if (src_object == VM_OBJECT_NULL) {
@@ -1989,6 +2157,7 @@ kern_return_t	vm_fault_copy(
 			 */
 
 			src_page = VM_PAGE_NULL;
+			src_top_page = VM_PAGE_NULL;
 		} else {
 			prot = VM_PROT_READ;
 
@@ -1996,16 +2165,20 @@ kern_return_t	vm_fault_copy(
 			vm_object_paging_begin(src_object);
 
 			switch (vm_fault_page(src_object, src_offset,
-					VM_PROT_READ, FALSE, interruptible,
+					VM_PROT_READ, FALSE, TRUE,
 					&prot, &result_page, &src_top_page,
 					FALSE, (void (*)()) 0)) {
 
 				case VM_FAULT_SUCCESS:
 					break;
 				case VM_FAULT_RETRY:
-					goto RetrySourceFault;
+					vm_fault_copy_cleanup(dst_page,
+							      dst_top_page);
+					continue;
 				case VM_FAULT_INTERRUPTED:
-					RETURN(MACH_SEND_INTERRUPTED);
+					vm_fault_copy_cleanup(dst_page,
+							      dst_top_page);
+					RETURN(KERN_ABORTED);
 				case VM_FAULT_MEMORY_SHORTAGE:
 					VM_PAGE_WAIT((void (*)()) 0);
 					goto RetrySourceFault;
@@ -2013,6 +2186,8 @@ kern_return_t	vm_fault_copy(
 					vm_page_more_fictitious();
 					goto RetrySourceFault;
 				case VM_FAULT_MEMORY_ERROR:
+					vm_fault_copy_cleanup(dst_page,
+							      dst_top_page);
 					return(KERN_MEMORY_ERROR);
 			}
 
@@ -2025,47 +2200,6 @@ kern_return_t	vm_fault_copy(
 
 			vm_object_unlock(src_page->object);
 		}
-
-	    RetryDestinationFault: ;
-
-		prot = VM_PROT_WRITE;
-
-		vm_object_lock(dst_object);
-		vm_object_paging_begin(dst_object);
-
-		switch (vm_fault_page(dst_object, dst_offset, VM_PROT_WRITE,
-				FALSE, FALSE /* interruptible */,
-				&prot, &result_page, &dst_top_page,
-				FALSE, (void (*)()) 0)) {
-
-			case VM_FAULT_SUCCESS:
-				break;
-			case VM_FAULT_RETRY:
-				goto RetryDestinationFault;
-			case VM_FAULT_INTERRUPTED:
-				if (src_page != VM_PAGE_NULL)
-					vm_fault_copy_cleanup(src_page,
-							      src_top_page);
-				RETURN(MACH_SEND_INTERRUPTED);
-			case VM_FAULT_MEMORY_SHORTAGE:
-				VM_PAGE_WAIT((void (*)()) 0);
-				goto RetryDestinationFault;
-			case VM_FAULT_FICTITIOUS_SHORTAGE:
-				vm_page_more_fictitious();
-				goto RetryDestinationFault;
-			case VM_FAULT_MEMORY_ERROR:
-				if (src_page != VM_PAGE_NULL)
-					vm_fault_copy_cleanup(src_page,
-							      src_top_page);
-				return(KERN_MEMORY_ERROR);
-		}
-		assert ((prot & VM_PROT_WRITE) != VM_PROT_NONE);
-
-		dst_page = result_page;
-
-		old_copy_object = dst_page->object->copy;
-
-		vm_object_unlock(dst_page->object);
 
 		if (!vm_map_verify(dst_map, dst_version)) {
 

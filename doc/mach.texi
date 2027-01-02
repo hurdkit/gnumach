@@ -3189,7 +3189,9 @@ written, @code{KERN_INVALID_ADDRESS} if an invalid or non-allocated
 address was specified or there was not @var{data_count} bytes of
 allocated memory starting at @var{address} and
 @code{KERN_PROTECTION_FAILURE} if the address region in the target task
-is protected against writing.
+is protected against writing, and @code{KERN_ABORTED} if the operation
+was interrupted while it waited for a page.  In that case what was written
+until then stays, and the call can be made again for the rest.
 @end deftypefun
 
 @deftypefun kern_return_t vm_copy (@w{vm_task_t @var{target_task}}, @w{vm_address_t @var{source_address}}, @w{vm_size_t @var{count}}, @w{vm_offset_t @var{dest_address}})
@@ -3209,7 +3211,10 @@ The function returns @code{KERN_SUCCESS} if the memory was successfully
 written, @code{KERN_INVALID_ADDRESS} if an invalid or non-allocated
 address was specified or there was insufficient memory allocated at one
 of the addresses and @code{KERN_PROTECTION_FAILURE} if the destination
-region was not writable or the source region was not readable.
+region was not writable or the source region was not readable, and
+@code{KERN_ABORTED} if the operation was interrupted while it waited for
+a page.  In that case what was copied until then stays, and the call can be
+made again for the rest.
 @end deftypefun
 
 
