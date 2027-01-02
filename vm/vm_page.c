@@ -1273,11 +1273,61 @@ vm_page_seg_balance(struct vm_page_seg *seg, boolean_t priv_alloc)
     return FALSE;
 }
 
+/*
+ * Send a page to the pager of its object, and release the page.
+ *
+ * The object containing the page must be locked, and is unlocked on return.
+ * The page must be busy, and not be on any queue.
+ */
+static void
+vm_page_send(struct vm_page *page)
+{
+    vm_object_t object;
+    boolean_t referenced;
+
+    object = page->object;
+    referenced = FALSE;
+
+    /*
+     * If there is no memory object for the page, create one and hand it
+     * to the default pager. First try to collapse, so we don't create
+     * one unnecessarily.
+     *
+     * vm_object_collapse unlocks the object for a moment. Without a
+     * reference of ours, its last user could let it go meanwhile, and the
+     * page with it.
+     */
+
+    if (IP_VALID(memory_manager_default)) {
+
+        if (!object->pager_initialized) {
+            object->ref_count++;
+            referenced = TRUE;
+            vm_object_collapse(object);
+        }
+
+        if (!object->pager_initialized) {
+            vm_object_pager_create(object);
+        }
+
+        if (!object->pager_initialized) {
+            panic("vm_page_seg_evict");
+        }
+    }
+
+    vm_pageout_page(page, FALSE, TRUE); /* flush it */
+    vm_object_unlock(object);
+
+    if (referenced) {
+        vm_object_deallocate(object);
+    }
+}
+
 static boolean_t
 vm_page_evict_one(boolean_t external, boolean_t active, boolean_t alloc_paused)
 {
     struct vm_page *page;
-    boolean_t reclaim, double_paging, referenced;
+    boolean_t reclaim, double_paging;
     vm_object_t object;
     struct vm_page_seg *seg;
 
@@ -1292,19 +1342,15 @@ vm_page_evict_one(boolean_t external, boolean_t active, boolean_t alloc_paused)
 restart:
     vm_page_lock_queues();
 
-    if (page != NULL) {
-        simple_lock(&seg->lock);
-        vm_object_lock(page->object);
-    } else {
-        page = (active
-                ? vm_page_pull_active_page(external)
-                : vm_page_pull_inactive_page(external));
+    page = (active
+            ? vm_page_pull_active_page(external)
+            : vm_page_pull_inactive_page(external));
 
-        if (page == NULL) {
-            goto out;
-        }
-        seg = &vm_page_segs[page->seg_index];
+    if (page == NULL) {
+        goto out;
     }
+
+    seg = &vm_page_segs[page->seg_index];
 
     assert(page->object != NULL);
     assert(!page->fictitious && !page->private);
@@ -1347,7 +1393,7 @@ restart:
      * processing of this page since it's immediately going to be
      * double paged out to the default pager. The laundry bit is
      * reset and the page is inserted into an internal object by
-     * vm_pageout_setup before the second double paging pass.
+     * vm_pageout_setup before it is sent for the second time.
      *
      * There is one important special case: the default pager can
      * back external memory objects. When receiving the first
@@ -1364,7 +1410,6 @@ restart:
      */
 
     assert(!page->laundry);
-    assert(!(double_paging && page->external));
 
     if (object->internal || !alloc_paused ||
         ! IP_VALID(memory_manager_default) ||
@@ -1399,44 +1444,18 @@ out:
 
     vm_page_unlock_queues();
 
-    /*
-     * If there is no memory object for the page, create one and hand it
-     * to the default pager. First try to collapse, so we don't create
-     * one unnecessarily.
-     *
-     * vm_object_collapse unlocks the object for a moment. Without a
-     * reference of ours, its last user could let it go meanwhile, and the
-     * page with it.
-     */
-
-    referenced = FALSE;
-
-    if (IP_VALID(memory_manager_default)) {
-
-        if (!object->pager_initialized) {
-            object->ref_count++;
-            referenced = TRUE;
-            vm_object_collapse(object);
-        }
-
-        if (!object->pager_initialized) {
-            vm_object_pager_create(object);
-        }
-
-        if (!object->pager_initialized) {
-            panic("vm_page_seg_evict");
-        }
-    }
-
-    vm_pageout_page(page, FALSE, TRUE); /* flush it */
-    vm_object_unlock(object);
-
-    if (referenced) {
-        vm_object_deallocate(object);
-    }
+    vm_page_send(page);
 
     if (double_paging) {
-        goto restart;
+        /*
+         * The page is in a new object now. Its pager can have received that
+         * already, on another processor, and may even be done with it. But
+         * we have a reference to the object, and the page is still busy.
+         */
+        object = page->object;
+        vm_object_lock(object);
+        vm_page_send(page);
+        vm_object_deallocate(object);
     }
 
     return TRUE;

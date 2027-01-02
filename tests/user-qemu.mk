@@ -347,6 +347,7 @@ USER_TESTS := \
 	tests/test-thread-wait-race \
 	tests/test-uninterruptible-aging \
 	tests/test-vm-evict-collapse \
+	tests/test-vm-double-paging \
 	tests/test-thread-abort-race \
 	tests/test-processor-sets \
 	tests/test-map-beside-compute \
@@ -442,6 +443,10 @@ tests/test-clock-order.iso: GNUMACH_ARGS += default_pset_cpus=100
 # Memory has to get short for that, which takes too long with all of it.
 tests/test-vm-evict-collapse.iso: GNUMACH_ARGS += default_pset_cpus=100
 tests/test-vm-evict-collapse: QEMU_OPTS += -m 512
+# Here a pager and the kernel use the same page on two processors.  Memory has
+# to get short for that, which takes too long with all of it.
+tests/test-vm-double-paging.iso: GNUMACH_ARGS += default_pset_cpus=100
+tests/test-vm-double-paging: QEMU_OPTS += -m 512
 
 #
 # helpers for interactive test run and debug

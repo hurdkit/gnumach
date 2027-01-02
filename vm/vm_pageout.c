@@ -259,11 +259,13 @@ vm_pageout_setup(
 		/*
 		 *	The caller is telling us that it is going to
 		 *	immediately double page this page to the default
-		 *	pager.
+		 *	pager.  Until then nobody else may use it, not even
+		 *	the pager which is about to get it.
 		 */
 
 		assert(!old_object->internal);
 		m->laundry = FALSE;
+		m->busy = TRUE;
 	} else if (old_object->internal ||
 		   memory_manager_default_port(old_object->pager)) {
 		m->laundry = TRUE;
@@ -315,6 +317,11 @@ vm_pageout_setup(
  *		The "flush" argument specifies whether the page
  *		should be flushed from the object.  If not, a
  *		copy of the data is sent to the memory object.
+ *
+ *		If the page has its laundry bit set, the caller is going
+ *		to send it to the default memory manager as well.  The page
+ *		stays busy then, and the caller gets a reference to the
+ *		object in which it is now.
  *
  *	In/out conditions:
  *		The page in question must not be on any pageout queues.
@@ -374,6 +381,8 @@ vm_pageout_page(
 	 */
 	new_object = vm_object_allocate(PAGE_SIZE);
 	new_object->used_for_pageout = TRUE;
+	if (m->laundry)
+		vm_object_reference(new_object);
 
 	/*
 	 *	Move the page into the new object.
