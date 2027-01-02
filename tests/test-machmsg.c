@@ -48,7 +48,9 @@ struct echo_params
 
 void echo_thread (void *arg)
 {
-  struct echo_params *params = arg;
+  /* A copy.  The caller waits for the last answer only and then returns, while
+     this thread still has to look whether that was the last one.  */
+  struct echo_params params = *(struct echo_params *) arg;
   int err;
   struct message
   {
@@ -57,19 +59,19 @@ void echo_thread (void *arg)
   } message;
 
   printf ("thread echo started\n");
-  for (mach_msg_size_t i=0; i<params->rx_number; i++)
+  for (mach_msg_size_t i=0; i<params.rx_number; i++)
     {
-      message.header.msgh_local_port = params->rx_port;
+      message.header.msgh_local_port = params.rx_port;
       message.header.msgh_size = sizeof (message);
 
       err = mach_msg (&message.header,
                       MACH_RCV_MSG,
                       0, sizeof (message),
-                      params->rx_port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+                      params.rx_port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
       ASSERT_RET(err, "mach_msg echo rx");
       printf("echo rx %d expected 5d\n",
-             message.header.msgh_size, params->rx_size);
-      ASSERT(message.header.msgh_size == params->rx_size,
+             message.header.msgh_size, params.rx_size);
+      ASSERT(message.header.msgh_size == params.rx_size,
              "wrong size in echo rx");
 
       message.header.msgh_local_port = MACH_PORT_NULL;
