@@ -193,6 +193,7 @@ task_create_kernel(
 	new_task->may_assign = TRUE;
 	new_task->assign_active = FALSE;
 	new_task->essential = FALSE;
+	new_task->out_of_memory = FALSE;
 
 #if	MACH_PCSAMPLE
 	new_task->pc_sample.buffer = 0;
@@ -1267,7 +1268,9 @@ task_set_essential(
 	if (task == TASK_NULL)
 		return KERN_INVALID_ARGUMENT;
 
+	task_lock(task);
 	task->essential = !!essential;
+	task_unlock(task);
 	return KERN_SUCCESS;
 }
 

@@ -1,0 +1,66 @@
+/*
+ * Copyright (C) 2026 Free Software Foundation
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/*
+ * The calls which only Hurdkit's GNU Mach has.
+ *
+ * They are not at the end of gnumach.defs or of another list, because that
+ * is where upstream adds its own.  Two calls would have the same number
+ * then, and a program which was built for one kernel would call something
+ * else on the other.  A kernel without one of these calls answers
+ * MIG_BAD_ID.
+ *
+ * The C library has no stubs for them.  A program makes those it needs
+ * from this file.
+ *
+ * A call keeps its number.  Add a new one at the end, and leave a skip in
+ * the place of one which goes away.
+ */
+
+subsystem
+#if	KERNEL_SERVER
+	  KernelServer
+#endif	/* KERNEL_SERVER */
+#if	KERNEL_USER
+	  KernelUser
+#endif	/* KERNEL_USER */
+		       hurdkit 500000;
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+#ifdef	HURDKIT_IMPORTS
+HURDKIT_IMPORTS
+#endif
+
+/* 500000: vm_page_read_if_present, which is still in gnumach.defs */
+skip;
+
+/*
+ *	Number 500001.
+ *
+ *	The default memory manager tells the kernel whether it has room for
+ *	more pages.  While it has none, the kernel keeps in memory those
+ *	pages for which the default memory manager would need room.
+ *
+ *	A new default memory manager is expected to have room until it
+ *	says otherwise.
+ */
+routine vm_default_memory_manager_room(
+		host_priv	: host_priv_t;
+		has_room	: boolean_t);

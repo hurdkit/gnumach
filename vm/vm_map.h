@@ -422,6 +422,9 @@ extern kern_return_t	vm_map_find_entry(vm_map_t, vm_offset_t *, vm_size_t,
 					  vm_map_entry_t *, vm_prot_t, vm_prot_t);
 /* Deallocate a region */
 extern kern_return_t	vm_map_remove(vm_map_t, vm_offset_t, vm_offset_t);
+
+/* How much memory is freed when the map goes, and the ports in the space.  */
+extern vm_size_t	vm_map_memory_size(vm_map_t, ipc_space_t);
 /* Change protection */
 extern kern_return_t	vm_map_protect(vm_map_t, vm_offset_t, vm_offset_t,
 				       vm_prot_t, boolean_t);

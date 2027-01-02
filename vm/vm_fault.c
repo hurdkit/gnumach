@@ -1077,12 +1077,20 @@ vm_fault_return_t vm_fault_page(
 			vm_page_unlock_queues();
 
 			/*
-			 *	If there's a pager, then immediately
+			 *	If there's a pager which may have this page
+			 *	of the copy already, then immediately
 			 *	page out this page, using the "initialize"
 			 *	option.  Else, we use the copy.
 			 */
 
-		 	if (!copy_object->pager_created) {
+			if (!copy_object->pager_created
+#if	MACH_PAGEMAP
+			    || vm_external_state_get(
+				copy_object->existence_info,
+				copy_offset + copy_object->paging_offset) ==
+			       VM_EXTERNAL_STATE_ABSENT
+#endif	/* MACH_PAGEMAP */
+			    ) {
 				vm_page_lock_queues();
 				vm_page_activate(copy_m);
 				vm_page_unlock_queues();

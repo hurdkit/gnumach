@@ -301,6 +301,7 @@ void vm_object_bootstrap(void)
 	vm_object_template.cached = FALSE;
 	vm_object_template.mapped_once = FALSE;
 	vm_object_template.internal = TRUE;
+	vm_object_template.default_managed = FALSE;
 	vm_object_template.temporary = TRUE;
 	vm_object_template.alive = TRUE;
 	vm_object_template.lock_in_progress = FALSE;
@@ -542,19 +543,37 @@ void vm_object_deallocate(
 }
 
 /*
+ *	Tell whether the pager of OBJECT has its port in SPACE.
+ *
+ *	The object must be locked, but not the port: it may be moved just now.
+ */
+boolean_t vm_object_is_served_by(
+	vm_object_t	object,
+	ipc_space_t	space)
+{
+	return space != IS_NULL
+		&& object->pager != IP_NULL
+		&& object->pager->ip_receiver == space;
+}
+
+/*
  *	Tell whether nobody can need what OBJECT holds.
  *
  *	The default pager keeps a memory object only as long as somebody has
  *	a right to it.  When that is just the kernel, for this object, nobody
  *	can map it again.
  *
+ *	A task which is terminated because memory is used up will not store
+ *	anything any more.
+ *
  *	The object must be locked.
  */
 static boolean_t vm_object_is_unreachable(
 	vm_object_t	object)
 {
-	return memory_manager_default_port(object->pager)
-		&& ipc_port_only_send(object->pager);
+	return (memory_manager_default_port(object->pager)
+		&& ipc_port_only_send(object->pager))
+		|| vm_object_is_served_by(object, vm_pageout_oom_space);
 }
 
 /*
@@ -2275,6 +2294,8 @@ restart:
 			/* the object is external and not temporary */
 			object->internal = FALSE;
 			object->temporary = FALSE;
+			object->default_managed =
+				memory_manager_default_port(pager);
 
 			assert(object->resident_page_count == 0);
 			vm_object_external_count++;

@@ -115,7 +115,7 @@ struct vm_page {
 			external_laundry:1,	/* same as laundry for external pagers (P)*/
 			free:1,		/* page is on free list (P) */
 			reference:1,	/* page has been used (P) */
-			external:1,	/* page in external object (P) */
+			external:1,	/* not stored by the default pager (P) */
 			:0;
 
 	/*
@@ -203,6 +203,13 @@ extern
 int	vm_page_laundry_count;	/* How many pages being laundered? */
 extern
 int	vm_page_external_laundry_count;	/* How many external pages being paged out? */
+extern
+unsigned int	vm_page_external_held_count;	/* How many pages were sent to
+						   external pagers and have not
+						   been freed? */
+extern
+unsigned int	vm_page_nr_standstill;	/* How often in a row did the pageout
+					   daemon wait and get no page? */
 
 decl_simple_lock_data(extern,vm_page_queue_lock);/* lock on active and inactive
 						   page queues */
@@ -584,6 +591,11 @@ boolean_t vm_page_balance(void);
 boolean_t vm_page_evict(boolean_t *should_wait);
 
 /*
+ * Return whether the last call of vm_page_evict has found nothing to evict.
+ */
+boolean_t vm_page_exhausted(void);
+
+/*
  * Turn active pages into inactive ones for second-chance LRU
  * approximation.
  *
@@ -595,6 +607,17 @@ boolean_t vm_page_evict(boolean_t *should_wait);
  * frequent refills.
  */
 void vm_page_refill_inactive(void);
+
+/*
+ * Take note that the pageout daemon has to wait.
+ *
+ * If it had to do so several times and no page came back meanwhile, although
+ * external pagers have some, threads which wait for memory may take a few pages
+ * from the reserve, since one of them may be needed to free others.
+ *
+ * vm_page_queue_free_lock must be held before calling this function.
+ */
+void vm_page_standstill(void);
 
 /*
  * Print vmstat information

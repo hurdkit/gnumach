@@ -4184,6 +4184,27 @@ installed, and @code{KERN_INVALID_ARGUMENT} if this task does not have
 the privileges required for this call.
 @end deftypefun
 
+@deftypefun kern_return_t vm_default_memory_manager_room (@w{host_priv_t @var{host_priv}}, @w{boolean_t @var{has_room}})
+The default memory manager calls @code{vm_default_memory_manager_room} to
+tell the kernel whether it has room for more pages.  While it has none,
+the kernel keeps those pages in memory for which the default memory
+manager would need room.  It still sends back a changed page if it knows
+that the default memory manager has an older copy.  If there is not enough
+memory then, the kernel terminates the task which uses the most of it,
+except those which are essential (@code{task_set_essential}).
+
+A new default memory manager is expected to have room until it says
+otherwise.  Some pages may already be on their way when the kernel hears
+that there is no more room, so the default memory manager should keep back
+a little for them.
+
+This is one of the calls in @file{mach/hurdkit.defs}, for which the C
+library has no stubs.  A program makes its own from that file.
+
+The function returns @code{KERN_SUCCESS}, or @code{KERN_INVALID_HOST} if
+@var{host_priv} is not the privileged host port.
+@end deftypefun
+
 @deftypefun kern_return_t memory_object_create (@w{memory_object_t @var{old_memory_object}}, @w{memory_object_t @var{new_memory_object}}, @w{vm_size_t @var{new_object_size}}, @w{memory_object_control_t @var{new_control}}, @w{memory_object_name_t @var{new_name}}, @w{vm_size_t @var{new_page_size}})
 @deftypefunx kern_return_t seqnos_memory_object_create (@w{memory_object_t @var{old_memory_object}}, @w{mach_port_seqno_t @var{seqno}}, @w{memory_object_t @var{new_memory_object}}, @w{vm_size_t @var{new_object_size}}, @w{memory_object_control_t @var{new_control}}, @w{memory_object_name_t @var{new_name}}, @w{vm_size_t @var{new_page_size}})
 The function @code{memory_object_create} is a request that the given

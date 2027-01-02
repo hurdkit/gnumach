@@ -134,6 +134,11 @@ struct vm_object {
 						 * therefore, managed by the
 						 * default memory manger)
 						 */
+	/* boolean_t */		default_managed:1,/* External, but the default memory
+						 * manager has made the memory object
+						 * for somebody else (a tmpfs) and
+						 * stores the data.
+						 */
 	/* boolean_t */		temporary:1,	/* Permanent objects may be changed
 						 * externally by the memory manager,
 						 * and changes made in memory must
@@ -190,6 +195,13 @@ extern
 vm_object_t	kernel_object;		/* the single kernel object */
 
 /*
+ *	Whether the data of an object is stored by somebody else than the
+ *	default memory manager, such as the server of a file.
+ */
+#define vm_object_stored_elsewhere(object)				\
+	(!(object)->internal && !(object)->default_managed)
+
+/*
  *	Declare procedures that operate on VM objects.
  */
 
@@ -226,6 +238,7 @@ extern void		vm_object_shadow(
 	vm_size_t	length);
 extern void		vm_object_collapse(vm_object_t);
 extern vm_object_t	vm_object_lookup(struct ipc_port *);
+extern boolean_t	vm_object_is_served_by(vm_object_t, ipc_space_t);
 extern vm_object_t	vm_object_lookup_name(struct ipc_port *);
 extern struct ipc_port	*vm_object_name(vm_object_t);
 extern void		vm_object_remove(vm_object_t);

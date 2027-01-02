@@ -34,6 +34,7 @@
 #ifndef	_VM_VM_PAGEOUT_H_
 #define _VM_VM_PAGEOUT_H_
 
+#include <ipc/ipc_types.h>
 #include <vm/vm_page.h>
 
 /*
@@ -49,5 +50,12 @@ extern void vm_pageout(void) __attribute__((noreturn));
 extern void vm_pageout_start(void);
 
 extern void vm_pageout_resume(void);
+
+extern void vm_pageout_oom_kill(void);
+
+/* The ports of the task which is being terminated because memory is used up.  */
+extern ipc_space_t vm_pageout_oom_space;
+
+extern void vm_pageout_oom_thread(void) __attribute__((noreturn));
 
 #endif	/* _VM_VM_PAGEOUT_H_ */

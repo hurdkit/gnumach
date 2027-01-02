@@ -61,6 +61,7 @@
 #include <kern/debug.h>		/* For panic() */
 #include <kern/thread.h>		/* For current_thread() */
 #include <kern/host.h>
+#include <kern/hurdkit.server.h>	/* For rpc prototypes */
 #include <kern/mach.server.h>		/* For rpc prototypes */
 #include <vm/vm_kern.h>		/* For kernel_map, vm_move */
 #include <vm/vm_map.h>		/* For vm_map_pageable */
@@ -74,6 +75,7 @@ typedef	int		memory_object_lock_result_t; /* moved from below */
 
 
 ipc_port_t	memory_manager_default = IP_NULL;
+boolean_t	memory_manager_default_has_room = TRUE;
 def_simple_lock_data(static,memory_manager_default_lock)
 
 /*
@@ -217,6 +219,17 @@ retry_lookup:
 		data_m->page_lock = lock_value;
 		data_m->unlock_request = VM_PROT_NONE;
 		data_m->precious = precious;
+
+#if	MACH_PAGEMAP
+		/*
+		 *	The memory manager has no copy of a precious page:
+		 *	it will need room for it when it gets it back.
+		 */
+		if (precious)
+			vm_external_state_set(object->existence_info,
+					      offset + object->paging_offset,
+					      VM_EXTERNAL_STATE_ABSENT);
+#endif	/* MACH_PAGEMAP */
 
 		vm_page_lock_queues();
 		vm_page_insert(data_m, object, offset);
@@ -1028,6 +1041,7 @@ kern_return_t	vm_set_default_memory_manager(
 
 		returned_manager = current_manager;
 		memory_manager_default = new_manager;
+		memory_manager_default_has_room = TRUE;
 
 		/*
 		 *	In case anyone's been waiting for a memory
@@ -1041,6 +1055,24 @@ kern_return_t	vm_set_default_memory_manager(
 
 	*default_manager = returned_manager;
 	return(KERN_SUCCESS);
+}
+
+/*
+ *	Routine:	vm_default_memory_manager_room
+ *	Purpose:
+ *		The default memory manager says whether it has room
+ *		for more pages.
+ */
+
+kern_return_t	vm_default_memory_manager_room(
+		const host_t host,
+		boolean_t has_room)
+{
+	if (host == HOST_NULL)
+		return KERN_INVALID_HOST;
+
+	memory_manager_default_has_room = !!has_room;
+	return KERN_SUCCESS;
 }
 
 /*

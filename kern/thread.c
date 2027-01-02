@@ -353,6 +353,7 @@ void thread_init(void)
 
 	thread_template.recover = (vm_offset_t) 0;
 	thread_template.vm_privilege = 0;
+	thread_template.vm_grant = 0;
 	thread_template.fault_state = NULL;	/* (reset) vm/vm_fault.c */
 
 	thread_template.user_stop_count = 1;

@@ -35,6 +35,7 @@
  */
 
 #include <device/net_io.h>
+#include <ipc/ipc_space.h>
 #include <mach/mach_types.h>
 #include <mach/memory_object.h>
 #include <vm/memory_object_default.user.h>
@@ -43,6 +44,8 @@
 #include <mach/vm_statistics.h>
 #include <kern/counters.h>
 #include <kern/debug.h>
+#include <kern/processor.h>
+#include <kern/queue.h>
 #include <kern/slab.h>
 #include <kern/task.h>
 #include <kern/thread.h>
@@ -63,6 +66,13 @@
 #define VM_PAGEOUT_TIMEOUT 50
 
 /*
+ * How often to look for the largest task, and the delay, in milliseconds,
+ * before each further look.
+ */
+#define VM_PAGEOUT_OOM_LOOKS 10
+#define VM_PAGEOUT_OOM_DELAY 10
+
+/*
  * Event placeholder for pageout requests, synchronized with
  * the free page queue lock.
  */
@@ -73,6 +83,17 @@ static int vm_pageout_requested;
  * the free page queue lock.
  */
 static int vm_pageout_continue;
+
+/*
+ * Event placeholder for requests to terminate a task, synchronized
+ * with the free page queue lock.
+ */
+static int vm_pageout_oom_requested;
+
+/*
+ * This is no reference, it is only compared.
+ */
+ipc_space_t vm_pageout_oom_space;
 
 /*
  *	Routine:	vm_pageout_setup
@@ -271,7 +292,19 @@ vm_pageout_setup(
 
 		vm_page_wire(m);
 	} else {
-		m->external_laundry = TRUE;
+		/*
+		 *	The page has the mark already if a memory manager
+		 *	did not free it when it was sent the last time,
+		 *	but supplied it to another object.
+		 */
+
+		if (!m->external_laundry) {
+			m->external_laundry = TRUE;
+
+			simple_lock(&vm_page_queue_free_lock);
+			vm_page_external_held_count++;
+			simple_unlock(&vm_page_queue_free_lock);
+		}
 
 		/*
 		 *	If vm_page_external_laundry_count is negative,
@@ -457,7 +490,7 @@ static boolean_t vm_pageout_scan(boolean_t *should_wait)
 	 *	slab_collect should be last, because the other operations
 	 *	might return memory to caches.
 	 */
-	slab_collect();
+	slab_collect(vm_page_exhausted());
 
 	vm_page_refill_inactive();
 
@@ -482,6 +515,7 @@ void vm_pageout(void)
 				     simple_lock_addr(vm_page_queue_free_lock),
 				     FALSE);
 		} else if (should_wait) {
+			vm_page_standstill();
 			assert_wait(&vm_pageout_continue, FALSE);
 			thread_set_timeout(VM_PAGEOUT_TIMEOUT * hz / 1000);
 			simple_unlock(&vm_page_queue_free_lock);
@@ -523,4 +557,159 @@ void vm_pageout_start(void)
 void vm_pageout_resume(void)
 {
 	thread_wakeup_one(&vm_pageout_continue);
+}
+
+/*
+ *	Return a reference to the task which uses the most memory, without
+ *	the kernel and the tasks which are essential for the system.  If it
+ *	ends just now, return TASK_NULL and its size.
+ */
+static task_t vm_pageout_largest_task(vm_size_t *size)
+{
+	processor_set_t	pset;
+	task_t		task, largest;
+	time_value64_t	created;
+	vm_size_t	task_size;
+	boolean_t	found;
+
+	largest = TASK_NULL;
+	time_value64_init(&created);
+	*size = 0;
+	found = FALSE;
+
+	simple_lock(&all_psets_lock);
+	queue_iterate(&all_psets, pset, processor_set_t, all_psets) {
+		pset_lock(pset);
+		queue_iterate(&pset->tasks, task, task_t, pset_tasks) {
+			if (task == kernel_task || task->essential
+			    || !task->active)
+				continue;
+
+			task_size = vm_map_memory_size(task->map,
+						       task->itk_space);
+			if (task_size > *size) {
+				*size = task_size;
+				largest = task;
+				created = task->creation_time;
+			}
+		}
+		pset_unlock(pset);
+	}
+
+	/*
+	 *	Only the lock of its processor set keeps a task there until
+	 *	we have a reference.  So look for it again.  Another one that
+	 *	has taken its place was created later.
+	 */
+	queue_iterate(&all_psets, pset, processor_set_t, all_psets) {
+		pset_lock(pset);
+		queue_iterate(&pset->tasks, task, task_t, pset_tasks) {
+			if (task != largest || task->essential
+			    || task->creation_time.seconds != created.seconds
+			    || task->creation_time.nanoseconds
+			       != created.nanoseconds)
+				continue;
+
+			task_lock(task);
+			if (task->active) {
+				task->ref_count++;
+				found = TRUE;
+			}
+			task_unlock(task);
+		}
+		pset_unlock(pset);
+	}
+	simple_unlock(&all_psets_lock);
+
+	return found ? largest : TASK_NULL;
+}
+
+/*
+ *	Have the task terminated which uses the most memory
+ *
+ *	Nothing happens if one is being terminated already.
+ *
+ *	The free page queue lock must be held before calling this function.
+ */
+void vm_pageout_oom_kill(void)
+{
+	thread_wakeup_one(&vm_pageout_oom_requested);
+}
+
+/*
+ *	This thread terminates tasks when memory is used up.  The pageout
+ *	daemon cannot do so itself, because it would wait for threads which
+ *	wait for the pageout daemon.
+ */
+void vm_pageout_oom_thread(void)
+{
+	task_t		task, other;
+	vm_size_t	size, other_size;
+	boolean_t	warned = FALSE, essential;
+	unsigned int	looks;
+
+	current_thread()->vm_privilege = 1;
+	stack_privilege(current_thread());
+
+	for (;;) {
+		simple_lock(&vm_page_queue_free_lock);
+		thread_sleep(&vm_pageout_oom_requested,
+			     simple_lock_addr(vm_page_queue_free_lock),
+			     FALSE);
+
+		/*
+		 *	For a moment a task can look much smaller than it is.
+		 *	So look several times, and take the largest of all.
+		 */
+		task = vm_pageout_largest_task(&size);
+		for (looks = 1; looks < VM_PAGEOUT_OOM_LOOKS; looks++) {
+			thread_will_wait_with_timeout(current_thread(),
+						      VM_PAGEOUT_OOM_DELAY);
+			thread_block(thread_no_continuation);
+
+			other = vm_pageout_largest_task(&other_size);
+			if (other_size > size) {
+				task_deallocate(task);
+				task = other;
+				size = other_size;
+			} else
+				task_deallocate(other);
+		}
+
+		if (task == TASK_NULL) {
+			if (size == 0 && !warned) {
+				printf("Out of memory, and no task to terminate\n");
+				warned = TRUE;
+			}
+			continue;
+		}
+
+		/* It can have become essential since it was chosen.  */
+		task_lock(task);
+		essential = task->essential;
+		task->out_of_memory = !essential;
+		task_unlock(task);
+		if (essential) {
+			task_deallocate(task);
+			continue;
+		}
+
+		printf("Out of memory: terminating task %.*s, which has %luK\n",
+		       (int) sizeof task->name, task->name,
+		       (unsigned long) size / 1024);
+
+		/*
+		 *	Release the memory first.  Task_terminate waits for
+		 *	the threads of the task, and these may wait for a
+		 *	server which waits for memory.  Pages which the task
+		 *	would have to store itself are just freed.
+		 */
+		vm_pageout_oom_space = task->itk_space;
+		(void) task_hold(task);
+		(void) vm_map_remove(task->map, vm_map_min(task->map),
+				     vm_map_max(task->map));
+		(void) task_terminate(task);
+		vm_pageout_oom_space = IS_NULL;
+		task_deallocate(task);
+	}
 }

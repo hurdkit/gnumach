@@ -125,13 +125,16 @@ void		vm_external_state_set(
 	if ((e == VM_EXTERNAL_NULL) || (e->existence_map == (char *) 0))
 		return;
 
-	if (state != VM_EXTERNAL_STATE_EXISTS)
+	if (state == VM_EXTERNAL_STATE_UNKNOWN)
 		return;
 
 	bit = atop(offset);
 	byte = bit >> 3;
 	if (byte >= e->existence_size) return;
-	e->existence_map[byte] |= (1 << (bit & 07));
+	if (state == VM_EXTERNAL_STATE_EXISTS)
+		e->existence_map[byte] |= (1 << (bit & 07));
+	else
+		e->existence_map[byte] &= ~(1 << (bit & 07));
 }
 
 void		vm_external_module_initialize(void)

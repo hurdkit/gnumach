@@ -2610,6 +2610,68 @@ kern_return_t vm_map_remove(
 	return(result);
 }
 
+/*
+ *	Routine:	vm_map_memory_size
+ *	Purpose:
+ *		Return how many bytes of memory the objects of a map have
+ *		which are internal, or whose pager has its port in SPACE.
+ *		Of those which others have as well, only a part counts.  Page
+ *		faults in progress do not count as others.
+ *
+ *		For a moment it can be far too little.  A page fault that has
+ *		just ended still has its reference.  And if somebody else is
+ *		changing the map, this is what the physical map has: mappings
+ *		are removed when memory gets short.
+ *
+ *		This function does not block.
+ */
+vm_size_t vm_map_memory_size(vm_map_t map, ipc_space_t space)
+{
+	vm_map_entry_t	entry;
+	vm_object_t	object, shadow;
+	vm_size_t	size, sharers;
+
+	if (!lock_try_read(&map->lock))
+		return ptoa(pmap_resident_count(map->pmap));
+
+	size = 0;
+	for (entry = vm_map_first_entry(map);
+	     entry != vm_map_to_entry(map);
+	     entry = entry->vme_next) {
+		if (entry->is_sub_map ||
+		    entry->object.vm_object == VM_OBJECT_NULL)
+			continue;
+
+		object = entry->object.vm_object;
+		vm_object_lock(object);
+		sharers = 1;
+		if (object->ref_count > object->paging_in_progress)
+			sharers = object->ref_count
+				  - object->paging_in_progress;
+
+		for (;;) {
+			if (object->internal ||
+			    vm_object_is_served_by(object, space))
+				size += ptoa(object->resident_page_count)
+					/ sharers;
+
+			shadow = object->shadow;
+			if (shadow == VM_OBJECT_NULL || sharers > 1000)
+				break;
+
+			vm_object_lock(shadow);
+			vm_object_unlock(object);
+			object = shadow;
+			sharers *= object->ref_count;
+		}
+
+		vm_object_unlock(object);
+	}
+
+	vm_map_unlock_read(map);
+	return size;
+}
+
 
 /*
  *	vm_map_copy_steal_pages:

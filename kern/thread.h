@@ -152,6 +152,8 @@ struct thread {
 	vm_offset_t	recover;	/* page fault recovery (copyin/out) */
 	unsigned int vm_privilege;	/* Can use reserved memory?
 					   Implemented as a counter */
+	unsigned int vm_grant;		/* How many reserved pages can be used
+					   when no memory comes free? */
 
 	/* User-visible scheduling state */
 	int		user_stop_count;	/* outstanding stops */

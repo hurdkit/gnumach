@@ -228,8 +228,10 @@ void slab_init(void);
 
 /*
  * Release free slabs to the VM system.
+ *
+ * This is not done more often than once in a while, except if FORCE is true.
  */
-void slab_collect(void);
+void slab_collect(boolean_t force);
 
 /*
  * Display a summary of all kernel caches.

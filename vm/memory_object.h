@@ -36,4 +36,11 @@ extern void memory_manager_default_init(void);
 
 extern ipc_port_t memory_manager_default;
 
+/*
+ *	Whether the default memory manager can store pages of which it has no
+ *	copy yet.  It is read without a lock: the default memory manager keeps
+ *	back some room for the pages which are on their way to it.
+ */
+extern boolean_t memory_manager_default_has_room;
+
 #endif	/* _VM_MEMORY_OBJECT_H_ */

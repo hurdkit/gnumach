@@ -1279,13 +1279,13 @@ slab_free:
     simple_unlock(&cache->lock);
 }
 
-void slab_collect(void)
+void slab_collect(boolean_t force)
 {
     struct kmem_cache *cache;
     struct kmem_slab *slab;
     struct list dead_slabs;
 
-    if (elapsed_ticks <= (kmem_gc_last_tick + KMEM_GC_INTERVAL))
+    if (!force && (elapsed_ticks <= (kmem_gc_last_tick + KMEM_GC_INTERVAL)))
         return;
 
     kmem_gc_last_tick = elapsed_ticks;
