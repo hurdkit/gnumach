@@ -249,7 +249,7 @@ ipc_kmsg_clean_body(
 
 		/* calculate length of data in bytes, rounding up */
 
-		length = ((number * size) + 7) >> 3;
+		length = (((uint64_t) number * size) + 7) >> 3;
 
 		is_port = MACH_MSG_TYPE_PORT_ANY(name);
 
@@ -404,7 +404,7 @@ ipc_kmsg_clean_partial(
 
 		/* calculate length of data in bytes, rounding up */
 
-		length = ((rnumber * size) + 7) >> 3;
+		length = (((uint64_t) rnumber * size) + 7) >> 3;
 
 		is_port = MACH_MSG_TYPE_PORT_ANY(name);
 
@@ -1704,7 +1704,7 @@ ipc_kmsg_copyin_from_kernel(ipc_kmsg_t kmsg)
 
 		/* calculate length of data in bytes, rounding up */
 
-		length = ((number * size) + 7) >> 3;
+		length = (((uint64_t) number * size) + 7) >> 3;
 
 		is_port = MACH_MSG_TYPE_PORT_ANY(name);
 
@@ -3075,7 +3075,7 @@ ipc_msg_print(mach_msg_header_t *msgh)
 
 		/* calculate length of data in bytes, rounding up */
 
-		length = ((number * size) + 7) >> 3;
+		length = (((uint64_t) number * size) + 7) >> 3;
 
 		if (is_inline) {
 			vm_size_t amount;

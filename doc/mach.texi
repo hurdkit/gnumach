@@ -3167,7 +3167,8 @@ The function returns @code{KERN_SUCCESS} if the memory was successfully
 read, @code{KERN_INVALID_ADDRESS} if an invalid or non-allocated address
 was specified or there was not @var{size} bytes of data following the
 address, @code{KERN_INVALID_ARGUMENT} if the address does not start on a
-page boundary or the size is not an integral number of pages,
+page boundary or the size is not an integral number of pages or does not
+fit in a 32-bit count,
 @code{KERN_PROTECTION_FAILURE} if the address region in the target task
 is protected against reading and @code{KERN_NO_SPACE} if there was not
 enough room in the callers virtual memory to allocate space for the data

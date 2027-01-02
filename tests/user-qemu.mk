@@ -318,6 +318,7 @@ USER_TESTS := \
 	tests/test-suspend-scan \
 	tests/test-oolports \
 	tests/test-msg-dead-right \
+	tests/test-msg-big-piece \
 	tests/test-vm-partial-free \
 	tests/test-vm-copy-in-place \
 	tests/test-vm-fault-unmap-race \

@@ -241,6 +241,11 @@ kern_return_t vm_read(
 	if (map == VM_MAP_NULL)
 		return(KERN_INVALID_ARGUMENT);
 
+	/* The count of the reply has 32 bits: a range larger than that
+	   cannot be told in it.  */
+	if (size != (mach_msg_type_number_t) size)
+		return(KERN_INVALID_ARGUMENT);
+
 	if ((error = vm_map_copyin(map,
 				address,
 				size,
