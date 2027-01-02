@@ -144,6 +144,10 @@ struct vm_page {
 
 	vm_prot_t	page_lock:3;	/* Uses prohibited by data manager (O) */
 	vm_prot_t	unlock_request:3;	/* Outstanding unlock request (O) */
+	unsigned int	writing:1;	/* Page is busy, and is mapped for
+					 *  writing without the lock; a copy
+					 *  which is made now needs a page of
+					 *  its own (O) */
 
 	struct {} vm_page_footer;
 
@@ -277,6 +281,7 @@ extern unsigned int	vm_page_info(
 #define PAGE_WAKEUP_DONE(m)					\
 		MACRO_BEGIN					\
 		(m)->busy = FALSE;				\
+		(m)->writing = FALSE;				\
 		if ((m)->wanted) {				\
 			(m)->wanted = FALSE;			\
 			thread_wakeup(((event_t) m));		\

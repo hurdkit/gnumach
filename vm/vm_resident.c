@@ -635,6 +635,7 @@ static void vm_page_init_template(vm_page_t m)
 	m->external = FALSE;
 
 	m->busy = TRUE;
+	m->writing = FALSE;
 	m->wanted = FALSE;
 	m->tabled = FALSE;
 	m->fictitious = FALSE;

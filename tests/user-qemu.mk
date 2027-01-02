@@ -317,6 +317,7 @@ USER_TESTS := \
 	tests/test-quantum-rotation \
 	tests/test-suspend-scan \
 	tests/test-oolports \
+	tests/test-vm-copy-write \
 	tests/test-msg-dead-right \
 	tests/test-vm-partial-free \
 	tests/test-vm-copy-in-place \
@@ -397,6 +398,9 @@ tests/test-default-pset-cpus-all.iso: GNUMACH_ARGS += default_pset_cpus=100
 # Threads on two processors use the same bucket of gsync.
 tests/test-gsync-contention.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-clock-jump.iso: GNUMACH_ARGS += default_pset_cpus=100
+
+# A thread writes while another one makes a copy.
+tests/test-vm-copy-write.iso: GNUMACH_ARGS += default_pset_cpus=2
 
 # Here one thread copies while another changes the map.
 tests/test-vm-copy-overwrite.iso: GNUMACH_ARGS += default_pset_cpus=2

@@ -1537,6 +1537,8 @@ vm_object_t vm_object_copy_delayed(
 	vm_object_t	new_copy;
 	vm_object_t	old_copy;
 	vm_page_t	p;
+	vm_page_t	new_page;
+	boolean_t	writing;
 
 	/*
 	 *	The user-level memory manager wants to see
@@ -1589,6 +1591,7 @@ vm_object_t vm_object_copy_delayed(
 	 *	though we may not need it later.
 	 */
 
+ Restart:
 	new_copy = vm_object_allocate(src_object->size);
 
 	vm_object_lock(src_object);
@@ -1643,7 +1646,63 @@ vm_object_t vm_object_copy_delayed(
 
 		assert((old_copy->shadow == src_object) &&
 		    (old_copy->shadow_offset == (vm_offset_t) 0));
+	}
 
+	/*
+	 *	Mark all pages of the existing object copy-on-write.
+	 *	This object may have a shadow chain below it, but
+	 *	those pages will already be marked copy-on-write.
+	 */
+
+	writing = FALSE;
+	queue_iterate(&src_object->memq, p, vm_page_t, listq) {
+	    if (!p->fictitious)
+		pmap_page_protect(p->phys_addr,
+				  (VM_PROT_ALL & ~VM_PROT_WRITE &
+				   ~p->page_lock));
+	    if (p->writing)
+		writing = TRUE;
+	}
+
+	/*
+	 *	That does not stop someone who is just mapping a page
+	 *	for writing, and does not hold the lock.  Nobody would
+	 *	push such a page to the new copy-object later, so give
+	 *	it one of its own now.
+	 */
+
+	if (writing) {
+	    vm_object_lock(new_copy);
+	    queue_iterate(&src_object->memq, p, vm_page_t, listq) {
+		if (!p->writing)
+			continue;
+
+		new_page = vm_page_alloc(new_copy, p->offset);
+		if (new_page == VM_PAGE_NULL) {
+			/*
+			 *	Nobody knows the new copy-object yet.
+			 */
+			vm_object_unlock(new_copy);
+			if (old_copy != VM_OBJECT_NULL)
+				vm_object_unlock(old_copy);
+			vm_object_unlock(src_object);
+			vm_object_deallocate(new_copy);
+
+			VM_PAGE_WAIT((void (*)()) 0);
+			goto Restart;
+		}
+
+		vm_page_copy(p, new_page);
+		new_page->dirty = TRUE;
+		vm_page_lock_queues();
+		vm_page_activate(new_page);
+		vm_page_unlock_queues();
+		PAGE_WAKEUP_DONE(new_page);
+	    }
+	    vm_object_unlock(new_copy);
+	}
+
+	if (old_copy != VM_OBJECT_NULL) {
 		/*
 		 *	Make the old copy-object shadow the new one.
 		 *	It will receive no more pages from the original
@@ -1675,19 +1734,6 @@ vm_object_t vm_object_copy_delayed(
 	src_object->ref_count++;
 	src_object->mapped_once = FALSE;
 	src_object->copy = new_copy;
-
-	/*
-	 *	Mark all pages of the existing object copy-on-write.
-	 *	This object may have a shadow chain below it, but
-	 *	those pages will already be marked copy-on-write.
-	 */
-
-	queue_iterate(&src_object->memq, p, vm_page_t, listq) {
-	    if (!p->fictitious)
-		pmap_page_protect(p->phys_addr, 
-				  (VM_PROT_ALL & ~VM_PROT_WRITE &
-				   ~p->page_lock));
-	}
 
 	vm_object_unlock(src_object);
 	
