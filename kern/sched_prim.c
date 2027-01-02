@@ -1264,6 +1264,25 @@ static inline unsigned int runq_index (int pri) {
 	    runq_unlock(rq);						\
 	MACRO_END
 #endif	/* DEBUG */
+#if	NCPUS > 1
+/*
+ *	PROCESSOR was idle and has just been given a thread.
+ */
+static void wake_idle_processor(processor_t processor)
+{
+	if (processor == current_processor())
+		return;
+
+	/*
+	 *	Either this sees that the processor is looking, or the
+	 *	processor sees the thread when it has stopped looking.
+	 */
+	__sync_synchronize();
+	if (!processor->looking)
+		cause_ast_check(processor);
+}
+#endif	/* NCPUS > 1 */
+
 /*
  *	thread_setrun:
  *
@@ -1321,8 +1340,7 @@ void thread_setrun(
 			    processor->state = PROCESSOR_DISPATCHING;
 			    pset_idle_unlock();
 			    processor_unlock(processor);
-			    if (processor != current_processor())
-				cause_ast_check(processor);
+			    wake_idle_processor(processor);
 		            return;
 		    }
 		    pset_idle_unlock();
@@ -1352,8 +1370,7 @@ dispatch:
 		    processor->next_thread = th;
 		    processor->state = PROCESSOR_DISPATCHING;
 		    pset_idle_unlock();
-		    if (processor != current_processor())
-			cause_ast_check(processor);
+		    wake_idle_processor(processor);
 		    return;
 		}
 		pset_idle_unlock();
@@ -1408,8 +1425,7 @@ dispatch:
 		    processor->state = PROCESSOR_DISPATCHING;
 		    pset_idle_unlock();
 		    processor_unlock(processor);
-		    if (processor != current_processor())
-			cause_ast_check(processor);
+		    wake_idle_processor(processor);
 		    return;
 		}
 		pset_idle_unlock();
@@ -1750,6 +1766,38 @@ boolean_t idle_has_work(int mycpu)
 		|| (need_ast[mycpu] & ~AST_SCHEDULING) != 0;
 }
 
+#if	NCPUS > 1 && POWER_SAVE
+/*
+ *	How often to look before the processor halts: some 40 to 100
+ *	microseconds, by how long the processor relaxes each time.
+ */
+#define IDLE_LOOKS	2000
+
+/*
+ *	When threads on two processors take turns, the next one to run here
+ *	often comes within microseconds.  To wake up a halted processor takes
+ *	longer than that, most of all in a virtual machine, where it leaves
+ *	the guest several times on either side.
+ */
+static boolean_t idle_look_for_work(int mycpu)
+{
+	processor_t	processor = current_processor();
+	int		i;
+
+	/* Alone, only an interrupt can bring work, and that ends the halt.  */
+	if (smp_get_numcpus() < 2)
+		return FALSE;
+
+	processor->looking = TRUE;
+	for (i = 0; i < IDLE_LOOKS && !idle_has_work(mycpu); i++)
+		machine_relax();
+	processor->looking = FALSE;
+	__sync_synchronize();
+
+	return i < IDLE_LOOKS;
+}
+#endif	/* NCPUS > 1 && POWER_SAVE */
+
 static void __attribute__((noreturn)) idle_thread_continue(void)
 {
 	processor_t myprocessor;
@@ -1767,6 +1815,10 @@ static void __attribute__((noreturn)) idle_thread_continue(void)
 	lcount = (volatile int *) &myprocessor->runq.count;
 
 	while (TRUE) {
+#if	NCPUS > 1 && POWER_SAVE
+		boolean_t	looked = FALSE;
+#endif	/* NCPUS > 1 && POWER_SAVE */
+
 #ifdef	MARK_CPU_IDLE
 		MARK_CPU_IDLE(mycpu);
 #endif	/* MARK_CPU_IDLE */
@@ -1800,6 +1852,14 @@ static void __attribute__((noreturn)) idle_thread_continue(void)
 			 * to conserve power.
 			 */
 #if	POWER_SAVE
+#if	NCPUS > 1
+			/* Not again after a clock tick, it brings no work.  */
+			if (!looked) {
+				looked = TRUE;
+				if (idle_look_for_work(mycpu))
+					continue;
+			}
+#endif	/* NCPUS > 1 */
 			machine_idle(mycpu);
 #endif /* POWER_SAVE */
 		}

@@ -211,6 +211,7 @@ void processor_init(
 	queue_init(&pr->processor_queue);
 	pr->state = PROCESSOR_OFF_LINE;
 	pr->next_thread = THREAD_NULL;
+	pr->looking = FALSE;
 	pr->idle_thread = THREAD_NULL;
 	pr->quantum = 0;
 	pr->first_quantum = FALSE;

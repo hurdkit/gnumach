@@ -111,6 +111,7 @@ struct processor {
 	queue_chain_t	processor_queue; /* idle/assign/shutdown queue link */
 	int		state;		/* See below */
 	struct thread	*next_thread;	/* next thread to run if dispatched */
+	volatile boolean_t looking;	/* idle, sees next_thread by itself */
 	struct thread	*idle_thread;	/* this processor's idle thread. */
 	int		quantum;	/* quantum for current thread */
 	boolean_t	first_quantum;	/* first quantum in succession */
