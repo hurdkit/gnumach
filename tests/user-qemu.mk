@@ -196,6 +196,9 @@ QEMU_OPTS += -cpu core2duo-v1
 endif
 endif
 
+# A reply can wake another processor.
+tests/test-reply-handoff.iso: GNUMACH_ARGS += default_pset_cpus=100
+
 if enable_smp
 QEMU_SMP = 2
 QEMU_OPTS += -smp $(QEMU_SMP)
@@ -359,7 +362,8 @@ USER_TESTS := \
 	tests/test-reference-interrupts \
 	tests/test-clock-jump \
 	tests/test-vm-fault-map-lock \
-	tests/test-clock-order
+	tests/test-clock-order \
+	tests/test-reply-handoff
 
 # One network card, whose interrupt line the test raises itself.
 tests/test-intr-orphan: QEMU_OPTS += -nic none -device e1000e

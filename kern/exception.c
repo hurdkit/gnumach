@@ -463,7 +463,8 @@ exception_raise(
 	      ((receiver->swap_func == mach_msg_receive_continue) &&
 	       (sizeof(struct mach_exception) <= receiver->ith_msize) &&
 	       ((receiver->ith_option & MACH_RCV_NOTIFY) == 0))) ||
-	    !thread_handoff(self, exception_raise_continue, receiver)) {
+	    !thread_handoff(self, exception_raise_continue, receiver,
+			    MACH_MSG_TIMEOUT_NONE)) {
 		imq_unlock(reply_mqueue);
 		imq_unlock(dest_mqueue);
 		goto slow_exception_raise;

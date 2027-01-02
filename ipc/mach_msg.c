@@ -391,9 +391,26 @@ mach_msg_trap(
 {
 	mach_msg_return_t mr;
 
-	/* first check for common cases */
+	/*
+	 *	First check for common cases.  A server receives with a limit
+	 *	of time or size when it sends a reply and waits for the next
+	 *	request.
+	 */
 
-	if (option == (MACH_SEND_MSG|MACH_RCV_MSG)) {
+	if (((option &~ (MACH_RCV_TIMEOUT|MACH_RCV_LARGE)) ==
+	     (MACH_SEND_MSG|MACH_RCV_MSG)) &&
+	    (!(option & MACH_RCV_TIMEOUT) ||
+	     (time_out != MACH_MSG_TIMEOUT_NONE))) {
+		const boolean_t options =
+			(option != (MACH_SEND_MSG|MACH_RCV_MSG));
+		const continuation_t receive_continue =
+			options ? mach_msg_receive_continue : mach_msg_continue;
+		const mach_msg_timeout_t rcv_time_out =
+			(option & MACH_RCV_TIMEOUT) ? time_out
+						    : MACH_MSG_TIMEOUT_NONE;
+		const mach_msg_size_t rcv_msize =
+			(option & MACH_RCV_LARGE) ? rcv_size
+						  : MACH_MSG_SIZE_MAX;
 		ipc_thread_t self = current_thread();
 		ipc_space_t space = self->task->itk_space;
 		ipc_kmsg_t kmsg;
@@ -804,12 +821,16 @@ mach_msg_trap(
 		 */
 
 		self->ith_msg = msg;
+		self->ith_option = option;
 		self->ith_rcv_size = rcv_size;
+		self->ith_timeout = time_out;
+		self->ith_notify = notify;
 		self->ith_object = rcv_object;
 		self->ith_mqueue = rcv_mqueue;
 
 		if ((receiver->swap_func == mach_msg_continue) &&
-		    thread_handoff(self, mach_msg_continue, receiver)) {
+		    thread_handoff(self, receive_continue, receiver,
+				   rcv_time_out)) {
 			assert(current_thread() == receiver);
 
 			/*
@@ -818,7 +839,8 @@ mach_msg_trap(
 			 */
 		} else if ((receiver->swap_func ==
 				exception_raise_continue) &&
-			   thread_handoff(self, mach_msg_continue, receiver)) {
+			   thread_handoff(self, receive_continue, receiver,
+					  rcv_time_out)) {
 			counter(c_mach_msg_trap_block_exc++);
 			assert(current_thread() == receiver);
 
@@ -834,7 +856,7 @@ mach_msg_trap(
 			ipc_thread_enqueue_macro(
 				&rcv_mqueue->imq_threads, self);
 			self->ith_state = MACH_RCV_IN_PROGRESS;
-			self->ith_msize = MACH_MSG_SIZE_MAX;
+			self->ith_msize = rcv_msize;
 			imq_unlock(rcv_mqueue);
 
 			ipc_thread_rmqueue_first_macro(
@@ -845,7 +867,8 @@ mach_msg_trap(
 			/*NOTREACHED*/
 			return MACH_MSG_SUCCESS;
 		} else if ((send_size <= receiver->ith_msize) &&
-			   thread_handoff(self, mach_msg_continue, receiver)) {
+			   thread_handoff(self, receive_continue, receiver,
+					  rcv_time_out)) {
 			assert(current_thread() == receiver);
 
 			if ((receiver->swap_func ==
@@ -868,7 +891,7 @@ mach_msg_trap(
 				ipc_thread_enqueue_macro(
 					&rcv_mqueue->imq_threads, self);
 				self->ith_state = MACH_RCV_IN_PROGRESS;
-				self->ith_msize = MACH_MSG_SIZE_MAX;
+				self->ith_msize = rcv_msize;
 				imq_unlock(rcv_mqueue);
 
 				ipc_thread_rmqueue_first_macro(
@@ -914,7 +937,7 @@ mach_msg_trap(
 
 		ipc_thread_enqueue_macro(&rcv_mqueue->imq_threads, self);
 		self->ith_state = MACH_RCV_IN_PROGRESS;
-		self->ith_msize = MACH_MSG_SIZE_MAX;
+		self->ith_msize = rcv_msize;
 		imq_unlock(rcv_mqueue);
 
 		/*
@@ -1256,6 +1279,37 @@ mach_msg_trap(
 		dest_port = (ipc_port_t) kmsg->ikm_header.msgh_remote_port;
 		assert(IP_VALID(dest_port));
 
+		if (MACH_MSGH_BITS_REMOTE(kmsg->ikm_header.msgh_bits) ==
+					MACH_MSG_TYPE_PORT_SEND_ONCE) {
+			/*
+			 *	This is a reply message.  The copyin leaves
+			 *	the queue locked, so that we may only try to
+			 *	lock dest_port.  If it fails, the error is
+			 *	found again after the reply has been sent.
+			 */
+
+			if (ipc_mqueue_copyin(space, rcv_name,
+					      &temp_rcv_mqueue,
+					      &temp_rcv_object)
+							!= MACH_MSG_SUCCESS)
+				goto slow_send;
+
+			rcv_mqueue = temp_rcv_mqueue;
+			rcv_object = temp_rcv_object;
+
+			if (ip_lock_try(dest_port)) {
+				if (ip_active(dest_port) &&
+				    (dest_port->ip_receiver !=
+							ipc_space_kernel))
+					goto fast_send_receive;
+				ip_unlock(dest_port);
+			}
+
+			imq_unlock(rcv_mqueue);
+			ipc_object_release(rcv_object);
+			goto slow_send;
+		}
+
 		ip_lock(dest_port);
 		if (dest_port->ip_receiver == ipc_space_kernel) {
 			assert(ip_active(dest_port));
@@ -1306,6 +1360,9 @@ mach_msg_trap(
 		 *	The request message has been copied into the
 		 *	kmsg.  Nothing is locked.
 		 */
+
+		if (options)
+			goto slow_send;
 
 	    {
 		ipc_port_t	reply_port;
@@ -1412,6 +1469,10 @@ mach_msg_trap(
 			thread_syscall_return(mr);
 			/*NOTREACHED*/
 		}
+
+		if (options)
+			return mach_msg_receive(msg, option, rcv_size,
+						rcv_name, time_out, notify);
 
 	    slow_get_rcv_port:
 		/*

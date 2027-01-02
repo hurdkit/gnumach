@@ -111,7 +111,8 @@ extern void	thread_will_wait_with_ticks(
 extern boolean_t thread_handoff(
 	thread_t	old_thread,
 	continuation_t	continuation,
-	thread_t	new_thread);
+	thread_t	new_thread,
+	mach_msg_timeout_t time_out);
 extern void	recompute_priorities(void *param);
 extern void	update_priority(
 	thread_t	thread);

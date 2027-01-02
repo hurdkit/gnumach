@@ -190,7 +190,8 @@ thread_will_wait_with_ticks(
  *		thread (old) blocked.  If successful, moves the
  *		kernel stack from old to new and returns as the
  *		new thread.  An explicit continuation for the old thread
- *		must be supplied.
+ *		must be supplied.  The old thread waits no longer than
+ *		time_out milliseconds, unless that is MACH_MSG_TIMEOUT_NONE.
  *
  *		NOTE:  Although we wakeup new, we don't set new->wait_result.
  *	Returns:
@@ -201,7 +202,8 @@ boolean_t
 thread_handoff(
 	thread_t old,
 	continuation_t continuation,
-	thread_t new)
+	thread_t new,
+	mach_msg_timeout_t time_out)
 {
 	spl_t	s;
 
@@ -265,6 +267,10 @@ thread_handoff(
 	old->swap_func = continuation;
 	/* Clear any stale result from a previous wait. */
 	old->wait_result = -1;
+
+	if (time_out != MACH_MSG_TIMEOUT_NONE)
+		set_timeout(&old->timer,
+			    convert_ipc_timeout_to_ticks(time_out));
 
 	if (old->state == TH_RUN) {
 		/*
