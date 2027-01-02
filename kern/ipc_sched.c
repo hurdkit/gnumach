@@ -137,8 +137,19 @@ thread_will_wait_with_timeout(
 	thread_t thread,
 	mach_msg_timeout_t msecs)
 {
-	thread_will_wait_with_ticks(thread,
-		convert_ipc_timeout_to_ticks(msecs));
+	spl_t	s;
+
+	s = splsched();
+	thread_lock(thread);
+
+	/* Clear any stale result from a previous wait. */
+	thread->wait_result = -1;
+	thread->state |= TH_WAIT;
+
+	set_timeout_msec(&thread->timer, msecs);
+
+	thread_unlock(thread);
+	splx(s);
 }
 
 /*

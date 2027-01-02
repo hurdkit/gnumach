@@ -350,6 +350,8 @@ USER_TESTS := \
 	tests/test-uninterruptible-aging \
 	tests/test-vm-evict-collapse \
 	tests/test-thread-abort-race \
+	tests/test-timeout \
+	tests/test-timeout-processors \
 	tests/test-processor-sets \
 	tests/test-map-beside-compute \
 	tests/test-map-beside-idle \
