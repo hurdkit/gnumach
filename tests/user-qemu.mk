@@ -281,6 +281,7 @@ USER_TESTS := \
 	tests/test-gsync-race \
 	tests/test-gsync-requeue \
 	tests/test-gsync-timeout \
+	tests/test-gsync-fault \
 	tests/test-timeout-long \
 	tests/test-gsync-contention \
 	tests/test-mach_port \

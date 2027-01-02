@@ -151,6 +151,13 @@ char *trap_name(unsigned int trapnum)
  * and then only in special circumstances.  All other errors are
  * fatal.
  */
+/*
+ * load_nofault and store_nofault use the kernel's data segment for
+ * addresses of the current task, so it must not be shifted.
+ */
+_Static_assert(LINEAR_MIN_KERNEL_ADDRESS == VM_MIN_KERNEL_ADDRESS,
+	       "the kernel's data segment does not start at zero");
+
 void kernel_trap(struct i386_saved_state *regs)
 {
 	unsigned long	code;
@@ -189,6 +196,20 @@ dump_ss(regs);
 		return;
 
 	    case T_PAGE_FAULT:
+
+		/*
+		 * Some accesses are made while holding locks,
+		 * and must fail instead of waiting for the page.
+		 */
+		{
+		    struct recovery *rp;
+
+		    for (rp = nofault_table; rp < nofault_table_end; rp++)
+			if (regs->eip == rp->fault_addr) {
+			    regs->eip = rp->recover_addr;
+			    return;
+			}
+		}
 
 		/* Get faulting linear address */
 		subcode = regs->cr2;
