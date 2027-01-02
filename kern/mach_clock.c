@@ -58,6 +58,7 @@
 #include <vm/vm_kern.h>
 #include <machine/mach_param.h>	/* HZ */
 #include <machine/spl.h>
+#include <machine/smp.h>
 #include <machine/model_dep.h>
 
 #if MACH_PCSAMPLE
@@ -391,6 +392,52 @@ void clock_interrupt(
 }
 
 /*
+ *	Run a timeout just removed from the wheel.  Keep track of a private
+ *	timer until the call returns, even if another processor cancels it
+ *	or sets it again.  A driver timer goes back to the static pool at
+ *	once and may already have another use on return.
+ */
+static spl_t run_timeout(timeout_t t, spl_t s)
+{
+	timer_func_t *fcn = t->fcn;
+	void *arg = t->param;
+	boolean_t allocated = t->set & TIMEOUT_ALLOC;
+
+	if (allocated)
+		t->set = TIMEOUT_ALLOC;
+	else {
+		t->running++;
+		t->set &= ~TIMEOUT_PENDING;
+	}
+	simple_unlock_irq(s, &twheel_lock);
+	assert(fcn != NULL);
+	fcn(arg);
+	s = simple_lock_irq(&twheel_lock);
+	if (!allocated)
+		t->running--;
+	return s;
+}
+
+/*
+ *	Before freeing a private timer, cancel it and then call this
+ *	without any locks its function could take.  No one may arm it
+ *	again.  Only a call already running on another CPU can remain.
+ */
+void drain_timeout(timeout_t t)
+{
+#if NCPUS > 1
+	spl_t s = simple_lock_irq(&twheel_lock);
+
+	while (t->running) {
+		simple_unlock_irq(s, &twheel_lock);
+		cpu_pause();
+		s = simple_lock_irq(&twheel_lock);
+	}
+	simple_unlock_irq(s, &twheel_lock);
+#endif
+}
+
+/*
  *	There is a nasty race between softclock and reset_timeout.
  *	For example, scheduling code looks at timer_set and calls
  *	reset_timeout, thinking the timer is set.  However, softclock
@@ -449,22 +496,10 @@ void softclock(void)
 					steps = 0;
 				}
 			} else {
-				void (*t_fcn)(void *);
-				void *t_arg;
-
 				nextsoftcheck = (timeout_t)queue_next(&t->chain);
 				queue_remove(spoke, t, timeout_t, chain);
 				t->chain.prev = t->chain.next = NULL;
-				t_fcn = t->fcn;
-				t_arg = t->param;
-				if (t->set & TIMEOUT_ALLOC)
-					t->set = TIMEOUT_ALLOC;
-				else
-					t->set &= ~TIMEOUT_PENDING;
-				simple_unlock_irq(s, &twheel_lock);
-				assert(t_fcn != 0);
-				t_fcn(t_arg); /* call function at elapsed */
-				s = simple_lock_irq(&twheel_lock);
+				s = run_timeout(t, s);
 				steps = 0;
 				t = nextsoftcheck;
 			}

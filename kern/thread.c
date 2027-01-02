@@ -701,6 +701,11 @@ void thread_deallocate(
 	(void) splx(s);
 	task_unlock(task);
 	pset_unlock(pset);
+
+	/* A timeout may already have left the wheel when it was cancelled.
+	   It needs the thread lock, so wait only after dropping our locks.  */
+	drain_timeout(&thread->timer);
+	drain_timeout(&thread->depress_timer);
 	pset_deallocate(pset);
 
 	/*

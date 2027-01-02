@@ -237,9 +237,11 @@ void thread_timeout_setup(
 	thread->timer.fcn = thread_timeout;
 	thread->timer.param = thread;
 	thread->timer.set = 0;
+	thread->timer.running = 0;
 	thread->depress_timer.fcn = (void (*)(void*))thread_depress_timeout;
 	thread->depress_timer.param = thread;
 	thread->depress_timer.set = 0;
+	thread->depress_timer.running = 0;
 }
 
 /*

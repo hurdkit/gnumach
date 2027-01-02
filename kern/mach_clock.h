@@ -78,6 +78,7 @@ struct timeout {
 	void *		param;		/* with this parameter */
 	unsigned long	t_time;		/* expiration time, in ticks elapsed from boot */
 	unsigned char	set;		/* active | pending | allocated from pool */
+	unsigned int	running;	/* callbacks using this private timer */
 };
 
 typedef	struct timeout	timeout_data_t;
@@ -100,6 +101,7 @@ extern void set_timeout(
    timeout_t t,
    unsigned int interval);
 extern boolean_t reset_timeout(timeout_t t);
+extern void drain_timeout(timeout_t t);
 
 #define	set_timeout_setup(t,fcn,param,interval)		\
 	((t)->fcn = (fcn),				\
