@@ -330,6 +330,7 @@ USER_TESTS := \
 	tests/test-thread-times \
 	tests/test-idle-wakeup \
 	tests/test-low-memory \
+	tests/test-vm-segment-full \
 	tests/test-intr-port-refs \
 	tests/test-device-intr \
 	tests/test-vm-fork-wired \
@@ -437,6 +438,7 @@ tests/test-vm-fault-wakeup.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-task-end-memory.iso: GNUMACH_ARGS += default_pset_cpus=2
 # These use up the memory.
 tests/test-vm-copy-unavailable: QEMU_OPTS += -m 512
+tests/test-vm-segment-full: QEMU_OPTS += -m 512
 tests/test-vm-copy-zero: QEMU_OPTS += -m 512
 # Here several threads use an object while the kernel is about to free it.
 # Memory has to get short for that, which takes too long with all of it.

@@ -399,6 +399,29 @@ vm_page_free_list_remove(struct vm_page_free_list *free_list,
     list_remove(&page->node);
 }
 
+static unsigned long
+vm_page_seg_nr_pageable(const struct vm_page_seg *seg)
+{
+    return seg->active_pages.internal.nr_pages
+           + seg->active_pages.external.nr_pages
+           + seg->inactive_pages.internal.nr_pages
+           + seg->inactive_pages.external.nr_pages;
+}
+
+/*
+ * Check whether the pageout daemon can do anything for a segment that is short
+ * of free pages.
+ *
+ * Without pageable pages, everything in the segment is wired or belongs to the
+ * kernel. Waiting would not help then, and allocations go on with the next
+ * segment. The first segment is the last one that they try.
+ */
+static boolean_t
+vm_page_seg_may_recover(const struct vm_page_seg *seg)
+{
+    return (vm_page_seg_nr_pageable(seg) != 0) || (seg == vm_page_segs);
+}
+
 static struct vm_page *
 vm_page_seg_alloc_from_buddy(struct vm_page_seg *seg, unsigned int order)
 {
@@ -412,11 +435,16 @@ vm_page_seg_alloc_from_buddy(struct vm_page_seg *seg, unsigned int order)
         && !current_thread()->vm_privilege) {
         return NULL;
     } else if (seg->nr_free_pages <= seg->low_free_pages) {
-        vm_pageout_start();
+        if (vm_page_seg_may_recover(seg)) {
+            vm_pageout_start();
+        }
 
         if ((seg->nr_free_pages <= seg->min_free_pages)
             && current_thread() && !current_thread()->vm_privilege) {
-            vm_page_alloc_paused = TRUE;
+            if (vm_page_seg_may_recover(seg)) {
+                vm_page_alloc_paused = TRUE;
+            }
+
             return NULL;
         }
     }
@@ -444,7 +472,8 @@ vm_page_seg_alloc_from_buddy(struct vm_page_seg *seg, unsigned int order)
 
     seg->nr_free_pages -= (1 << order);
 
-    if (seg->nr_free_pages < seg->min_free_pages) {
+    if ((seg->nr_free_pages < seg->min_free_pages)
+        && vm_page_seg_may_recover(seg)) {
         vm_page_alloc_paused = TRUE;
     }
 
@@ -1098,10 +1127,7 @@ vm_page_seg_page_available(const struct vm_page_seg *seg)
 static boolean_t
 vm_page_seg_usable(const struct vm_page_seg *seg)
 {
-    if ((seg->active_pages.internal.nr_pages +
-	 seg->active_pages.external.nr_pages +
-	 seg->inactive_pages.internal.nr_pages +
-	 seg->inactive_pages.external.nr_pages) == 0) {
+    if (vm_page_seg_nr_pageable(seg) == 0) {
         /* Nothing to page out, assume segment is usable */
         return TRUE;
     }
@@ -2140,7 +2166,8 @@ vm_page_queues_remove(struct vm_page *page)
  * Check whether segments are all usable for unprivileged allocations.
  *
  * If all segments are usable, resume pending unprivileged allocations
- * and return TRUE.
+ * and return TRUE. If none of them has any pages to give, allocations
+ * would only fail again, although there may be nothing left to page out.
  *
  * This function acquires vm_page_queue_free_lock, which is held on return.
  */
@@ -2148,8 +2175,10 @@ static boolean_t
 vm_page_check_usable(void)
 {
     struct vm_page_seg *seg;
-    boolean_t usable;
+    boolean_t usable, available;
     unsigned int i;
+
+    available = FALSE;
 
     simple_lock(&vm_page_queue_free_lock);
 
@@ -2158,11 +2187,20 @@ vm_page_check_usable(void)
 
         simple_lock(&seg->lock);
         usable = vm_page_seg_usable(seg);
+
+        if (seg->nr_free_pages > seg->min_free_pages) {
+            available = TRUE;
+        }
+
         simple_unlock(&seg->lock);
 
         if (!usable) {
             return FALSE;
         }
+    }
+
+    if (!available) {
+        return FALSE;
     }
 
     vm_page_external_laundry_count = -1;
