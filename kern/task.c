@@ -774,30 +774,34 @@ kern_return_t task_suspend(
 	task_lock(task);
 	if ((task->user_stop_count)++ == 0)
 		hold = TRUE;
+
+	/*
+	 *	Hold the task's threads before the lock is let go: a
+	 *	caller which finds the count raised waits in task_dowait,
+	 *	and it can only do so once the threads carry TH_SUSP.
+	 */
+	if (hold) {
+		if (!task->active) {
+			task_unlock(task);
+			return KERN_FAILURE;
+		}
+		task_hold_locked(task);
+	}
 	task_unlock(task);
 
 	/*
-	 *	If the stop count was positive, the task is
-	 *	already stopped and we can exit.
+	 *	Wait for the threads to stop.  A caller which finds the
+	 *	stop count already raised waits for the same: another
+	 *	caller is holding the task, but its threads may still be
+	 *	running.  If the current thread is within this task, hold
+	 *	it separately so that all of the other threads can stop
+	 *	first.
 	 */
-	if (!hold) {
-		return KERN_SUCCESS;
-	}
-
-	/*
-	 *	Hold all of the threads in the task, and wait for
-	 *	them to stop.  If the current thread is within
-	 *	this task, hold it separately so that all of the
-	 *	other threads can stop first.
-	 */
-
-	if (task_hold(task) != KERN_SUCCESS)
-		return KERN_FAILURE;
 
 	if (task_dowait(task, FALSE) != KERN_SUCCESS)
 		return KERN_FAILURE;
 
-	if (current_task() == task) {
+	if (hold && current_task() == task) {
 		spl_t s;
 
 		thread_hold(current_thread());

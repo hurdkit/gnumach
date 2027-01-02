@@ -1313,6 +1313,14 @@ thread_wait_stopped(
 		     */
 		    break;
 
+		default:
+		    /*
+		     *	The thread is not suspended any more:
+		     *	thread_release took the suspension away and woke
+		     *	us.
+		     */
+		    break;
+
 		case TH_RUN	      | TH_SUSP:
 		    /*
 		     *	The thread is interruptible.  If we can pull
@@ -1371,7 +1379,8 @@ thread_wait_stopped(
 		    continue;
 	    }
 	    /*
-	     *	Thread is stopped at this point.
+	     *	The thread is stopped at this point, or its suspension
+	     *	was taken away while we waited (the TH_RUN case above).
 	     */
 	    thread_unlock(thread);
 	    clear_wait(current_thread(), THREAD_AWAKENED, FALSE);
@@ -1448,6 +1457,7 @@ void thread_release(
 	thread_t	thread)
 {
 	spl_t			s;
+	boolean_t		wake = FALSE;
 
 	s = splsched();
 	thread_lock(thread);
@@ -1458,9 +1468,21 @@ void thread_release(
 			thread->state |= TH_RUN;
 			thread_setrun(thread, TRUE);
 		}
+		if (thread->wake_active) {
+			/*
+			 *	Someone waits for the thread to stop (see
+			 *	thread_dowait); the suspension is gone, so
+			 *	the waiter must look again and go its way.
+			 */
+			thread->wake_active = FALSE;
+			wake = TRUE;
+		}
 	}
 	thread_unlock(thread);
 	(void) splx(s);
+
+	if (wake)
+		thread_wakeup(TH_EV_WAKE_ACTIVE(thread));
 }
 
 kern_return_t thread_suspend(
@@ -1475,22 +1497,6 @@ kern_return_t thread_suspend(
 	hold = FALSE;
 	spl = splsched();
 	thread_lock(thread);
-	/* Wait for thread to get interruptible */
-	while (thread->state & TH_UNINT) {
-		/* Declare the wait unlocked, then look again: see thread_dowait. */
-		thread_unlock(thread);
-		assert_wait(TH_EV_STATE(thread), TRUE);
-		thread_lock(thread);
-		if (thread->state & TH_UNINT) {
-			thread_unlock(thread);
-			thread_block(thread_no_continuation);
-		}
-		else {
-			thread_unlock(thread);
-			clear_wait(current_thread(), THREAD_AWAKENED, FALSE);
-		}
-		thread_lock(thread);
-	}
 	if (thread->user_stop_count++ == 0) {
 		hold = TRUE;
 		thread->suspend_count++;
@@ -1500,10 +1506,14 @@ kern_return_t thread_suspend(
 	(void) splx(spl);
 
 	/*
-	 *	Now  wait for the thread if necessary.
+	 *	Now  wait for the thread if necessary.  A caller which came
+	 *	while the stop count was already raised waits too: only the
+	 *	caller which raised it holds the thread, but the thread may
+	 *	still be running.  A thread does not wait for itself: it can
+	 *	not stop itself and has nothing to wait for.
 	 */
-	if (hold) {
-		if (thread == current_thread()) {
+	if (thread == current_thread()) {
+		if (hold) {
 			/*
 			 *	We want to call thread_block on our way out,
 			 *	to stop running.
@@ -1511,9 +1521,9 @@ kern_return_t thread_suspend(
 			spl = splsched();
 			ast_on(cpu_number(), AST_BLOCK);
 			(void) splx(spl);
-		} else
-			(void) thread_dowait(thread, TRUE);
-	}
+		}
+	} else
+		(void) thread_dowait(thread, TRUE);
 	return KERN_SUCCESS;
 }
 
@@ -1522,26 +1532,20 @@ kern_return_t thread_resume(
 	thread_t	thread)
 {
 	kern_return_t		ret;
+	boolean_t		release;
 	spl_t			s;
 
 	if (thread == THREAD_NULL)
 		return KERN_INVALID_ARGUMENT;
 
 	ret = KERN_SUCCESS;
+	release = FALSE;
 
 	s = splsched();
 	thread_lock(thread);
 	if (thread->user_stop_count > 0) {
-	    if (--thread->user_stop_count == 0) {
-		if (--thread->suspend_count == 0) {
-		    thread->state &= ~(TH_SUSP | TH_HALTED);
-		    if ((thread->state & (TH_WAIT | TH_RUN)) == 0) {
-			    /* was only suspended */
-			    thread->state |= TH_RUN;
-			    thread_setrun(thread, TRUE);
-		    }
-		}
-	    }
+	    if (--thread->user_stop_count == 0)
+		release = TRUE;
 	}
 	else {
 		ret = KERN_FAILURE;
@@ -1549,6 +1553,10 @@ kern_return_t thread_resume(
 
 	thread_unlock(thread);
 	(void) splx(s);
+
+	/* Release the thread if necessary; this wakes a waiter.  */
+	if (release)
+		thread_release(thread);
 
 	return ret;
 }

@@ -324,6 +324,7 @@ USER_TESTS := \
 	tests/test-task \
 	tests/test-task-list-race \
 	tests/test-threads \
+	tests/test-suspend-twice \
 	tests/test-clock-processors \
 	tests/test-thread-times \
 	tests/test-idle-wakeup \
@@ -432,6 +433,9 @@ tests/test-vm-cached-objects.iso: GNUMACH_ARGS += default_pset_cpus=100
 tests/test-vm-cached-objects: QEMU_OPTS += -m 512
 # Readers of the clocks beside the processor which keeps them.
 tests/test-clock-order.iso: GNUMACH_ARGS += default_pset_cpus=100
+# Two callers hold a thread or a task at the same moment: they need
+# processors of their own, and the thread which counts one too.
+tests/test-suspend-twice.iso: GNUMACH_ARGS += default_pset_cpus=100
 
 #
 # helpers for interactive test run and debug
