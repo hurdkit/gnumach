@@ -201,8 +201,9 @@ QEMU_SMP = 2
 QEMU_OPTS += -smp $(QEMU_SMP)
 endif
 
-# This uses up all memory, which takes long where the processor is emulated.
-tests/test-vm-pager-dead: QEMU_OPTS += -m 512
+# This uses up all memory.  The more there is, the longer it takes, above all
+# where the processor is emulated.
+tests/test-vm-pager-dead: QEMU_OPTS += -m 256
 
 # With much more memory an i686 kernel has another segment, and the pageout
 # daemon can rest as soon as it has moved pages from there.
@@ -436,8 +437,8 @@ tests/test-vm-fault-wakeup.iso: GNUMACH_ARGS += default_pset_cpus=2
 # The end of a task is seen on another processor.
 tests/test-task-end-memory.iso: GNUMACH_ARGS += default_pset_cpus=2
 # These use up the memory.
-tests/test-vm-copy-unavailable: QEMU_OPTS += -m 512
-tests/test-vm-copy-zero: QEMU_OPTS += -m 512
+tests/test-vm-copy-unavailable: QEMU_OPTS += -m 256
+tests/test-vm-copy-zero: QEMU_OPTS += -m 256
 # Here several threads use an object while the kernel is about to free it.
 # Memory has to get short for that, which takes too long with all of it.
 tests/test-vm-cached-objects.iso: GNUMACH_ARGS += default_pset_cpus=100
@@ -448,7 +449,7 @@ tests/test-clock-order.iso: GNUMACH_ARGS += default_pset_cpus=100
 # Here a thread deallocates memory while the kernel looks for pages in it.
 # Memory has to get short for that, which takes too long with all of it.
 tests/test-vm-evict-collapse.iso: GNUMACH_ARGS += default_pset_cpus=100
-tests/test-vm-evict-collapse: QEMU_OPTS += -m 512
+tests/test-vm-evict-collapse: QEMU_OPTS += -m 256
 
 #
 # helpers for interactive test run and debug
