@@ -34,6 +34,7 @@
 #include <kern/printf.h>
 #include <kern/timer.h>
 #include <kern/lock.h>
+#include <kern/macros.h>
 #include <device/irq_status.h>
 
 int timer_pin;
@@ -214,6 +215,29 @@ static int
 ioapic_gsis(int apic)
 {
     return ((ioapic_read(apic, APIC_IO_VERSION) >> APIC_IO_ENTRIES_SHIFT) & 0xff) + 1;
+}
+
+/* How many pins of an IOAPIC can be used when its first pin is GSI BASE.
+ * irqinfo and the vectors have room for NINTR interrupts, and an IOAPIC can
+ * have more pins than that.  Mask the pins without a place here, since
+ * nothing else will touch them */
+static int
+ioapic_usable_gsis(int apic, int base)
+{
+    union ioapic_route_entry_union entry = {{0, 0}};
+    int ngsis = ioapic_gsis(apic);
+    int usable = MIN(ngsis, NINTR - base);
+    int pin;
+
+    entry.both.mask = IOAPIC_MASK_DISABLED;
+    for (pin = usable; pin < ngsis; pin++)
+        ioapic_write_entry(apic, pin, entry.both);
+
+    if (usable < ngsis)
+        printf("IOAPIC %d has %d pins, of which %d are used\n",
+               apic, ngsis, usable);
+
+    return usable;
 }
 
 /* Wait until TICKS clock ticks have come, and return at the last one */
@@ -453,7 +477,7 @@ ioapic_configure(void)
     IrqOverrideData *irq_over;
     int timer_gsi;
     int version = ioapic_version(apic);
-    int ngsis = ioapic_gsis(apic);
+    int ngsis = ioapic_usable_gsis(apic, 0);
     int ngsis2 = 0;
 
     ioapic_nioapics = apic_get_num_ioapics();
@@ -542,7 +566,7 @@ ioapic_configure(void)
     /* Second IOAPIC */
     if (apic_get_num_ioapics() > 1) {
         apic = 1;
-        ngsis2 = ioapic_gsis(apic);
+        ngsis2 = ioapic_usable_gsis(apic, ngsis);
         ioapic_gsis_counts[1] = ngsis2;
 
         for (pin = 0; pin < ngsis2; pin++) {
