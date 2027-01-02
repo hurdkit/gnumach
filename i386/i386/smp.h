@@ -27,9 +27,10 @@
 #include <mach/machine/vm_types.h>
 
 int smp_init(void);
-void smp_remote_ast(unsigned logical_id);
-void smp_pmap_update(unsigned logical_id);
-void smp_io_perm_update(unsigned logical_id);
+void smp_remote_ast(int cpu);
+void smp_pmap_update(int cpu);
+void smp_io_perm_update(int cpu);
+void lapic_error_interrupt(void);
 int smp_startup_cpus(unsigned bsp_apic_id, phys_addr_t start_eip);
 
 /* Bound startup and IPI waits so a failed target cannot wedge the sender. */
@@ -71,6 +72,7 @@ extern volatile boolean_t pv_eoi_enabled;
  * runs. Pure and idempotent: safe to call repeatedly and
  * concurrently from several CPUs. */
 void kvm_detect_features(void);
+boolean_t kvm_signature_present(void);
 
 /* Register this CPU's pv_eoi word with the host. Called once per
  * CPU after APIC setup; a no-op when the feature is absent. */

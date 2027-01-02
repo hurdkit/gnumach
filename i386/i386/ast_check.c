@@ -56,7 +56,7 @@ void cause_ast_check(const processor_t processor)
         return;
     }
 
-    smp_remote_ast(APIC_LOGICAL_ID(processor->slot_num));
+    smp_remote_ast(processor->slot_num);
 }
 
 #endif	/* NCPUS > 1 */

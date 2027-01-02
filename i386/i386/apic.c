@@ -21,6 +21,7 @@
 #include <i386/apic.h>
 #include <mach/boolean.h>
 #include <i386/cpu.h>
+#include <i386/locore.h>
 #include <i386/smp.h>
 #include <kern/processor.h>
 #include <i386/percpu.h>
@@ -44,6 +45,10 @@ uint32_t hpet_period_nsec;
  */
 static ApicLocalUnit dummy_lapic = {0};
 volatile ApicLocalUnit* lapic = &dummy_lapic;
+
+/* Set by the first processor before it starts the others, see
+ * lapic_enable_x2apic. */
+boolean_t lapic_x2apic = FALSE;
 
 /* This lookup table of [apic_id] -> kernel_id is initially populated with zeroes
  * so every lookup results in master processor until real kernel ids are populated.
@@ -321,12 +326,8 @@ void apic_print_info(void)
 
 void apic_send_ipi(unsigned dest_shorthand, unsigned deliv_mode, unsigned dest_mode, unsigned level, unsigned trig_mode, unsigned vector, unsigned dest_id)
 {
-    IcrLReg icrl_values;
-    IcrHReg icrh_values;
-
-    /* Keep previous values and only overwrite known fields */
-    icrl_values.r = lapic->icr_low.r;
-    icrh_values.r = lapic->icr_high.r;
+    IcrLReg icrl_values = { .r = 0 };
+    IcrHReg icrh_values = { .r = 0 };
 
     icrl_values.destination_shorthand = dest_shorthand;
     icrl_values.delivery_mode = deliv_mode;
@@ -334,32 +335,45 @@ void apic_send_ipi(unsigned dest_shorthand, unsigned deliv_mode, unsigned dest_m
     icrl_values.level = level;
     icrl_values.trigger_mode = trig_mode;
     icrl_values.vector = vector;
-    icrh_values.destination_field = dest_id;
 
-    lapic->icr_high.r = icrh_values.r;
-    lapic->icr_low.r = icrl_values.r;
+    if (lapic_x2apic) {
+        /* This write does not wait until the other processors can see what
+         * has been written before it, and that is what they are to look at. */
+        asm volatile("mfence; lfence" : : : "memory");
+        wrmsr(LAPIC_MSR(icr_low), ((uint64_t) dest_id << 32) | icrl_values.r);
+        return;
+    }
+
+    icrh_values.destination_field = dest_id;
+    lapic_write(icr_high, icrh_values.r);
+    lapic_write(icr_low, icrl_values.r);
 }
 
 void
 lapic_enable(void)
 {
-    lapic->spurious_vector.r |= LAPIC_ENABLE;
+    lapic_write(spurious_vector, lapic_read(spurious_vector) | LAPIC_ENABLE);
+#if NCPUS > 1
+    /* A disabled APIC keeps these masked.  So the start of the other
+     * processors, which looks at the errors itself, is not disturbed. */
+    lapic_write(lvt_error, CALL_APIC_ERROR);
+#endif
 }
 
 void
 lapic_disable(void)
 {
-    lapic->spurious_vector.r &= ~LAPIC_ENABLE;
+    lapic_write(spurious_vector, lapic_read(spurious_vector) & ~LAPIC_ENABLE);
 }
 
 void
 fix_apic_id_mask(void)
 {
-    if (lapic->version.r & APIC_VERSION_HAS_EXT_APIC_SPACE) {
+    if (lapic_read(version) & APIC_VERSION_HAS_EXT_APIC_SPACE) {
         /* Extended registers beyond 0x3f0 are present */
-        if (lapic->extended_feature.r & APIC_EXT_FEATURE_HAS_8BITID) {
+        if (lapic_read(extended_feature) & APIC_EXT_FEATURE_HAS_8BITID) {
             /* 8 bit APIC ids are supported on this local APIC */
-            if (!(lapic->extended_control.r & APIC_EXT_CTRL_ENABLE_8BITID)) {
+            if (!(lapic_read(extended_control) & APIC_EXT_CTRL_ENABLE_8BITID)) {
                 printf("WARNING: Only 4 bit APIC ids\n");
                 apic_id_mask = 0xf;
                 return;
@@ -375,6 +389,27 @@ fix_apic_id_mask(void)
  * the first local APIC is set up. */
 int has_irq_specific_eoi = 0;
 
+/*
+ * Put the local APIC of this processor into x2APIC mode, where its registers
+ * are MSRs.  In a virtual machine that is much cheaper: the host need not
+ * decode an instruction for each access, and an interrupt to another processor
+ * is one access instead of three.
+ *
+ * Without interrupt remapping, a real machine need not deliver the interrupts
+ * of the IOAPICs to a local APIC in this mode.  KVM does.
+ */
+static void
+lapic_enable_x2apic(void)
+{
+    if (!CPU_HAS_FEATURE(CPU_FEATURE_X2APIC) || !kvm_signature_present())
+        return;
+
+    wrmsr(APIC_MSR, rdmsr(APIC_MSR) | APIC_MSR_ENABLE | APIC_MSR_X2APIC);
+    if (!lapic_x2apic)
+        printf("Local APICs in x2APIC mode\n");
+    lapic_x2apic = TRUE;
+}
+
 void
 lapic_setup(void)
 {
@@ -384,37 +419,43 @@ lapic_setup(void)
 
     cpu_intr_save(&flags);
 
-    /* Flat model */
-    dummy = lapic->dest_format.r;
-    lapic->dest_format.r = 0xffffffff;
+    lapic_enable_x2apic();
 
-    /* Every 8th cpu is in the same logical group */
-    dummy = lapic->logical_dest.r;
-    lapic->logical_dest.r = APIC_LOGICAL_ID(cpu) << 24;
+    /* In x2APIC mode there is no choice of the model, and the logical ID
+     * follows from the APIC ID. */
+    if (!lapic_x2apic) {
+        /* Flat model */
+        dummy = lapic_read(dest_format);
+        lapic_write(dest_format, 0xffffffff);
 
-    dummy = lapic->lvt_lint0.r;
-    lapic->lvt_lint0.r = dummy | LAPIC_DISABLE;
-    dummy = lapic->lvt_lint1.r;
-    lapic->lvt_lint1.r = dummy | LAPIC_DISABLE;
-    dummy = lapic->lvt_performance_monitor.r;
-    lapic->lvt_performance_monitor.r = dummy | LAPIC_DISABLE;
+        /* Every 8th cpu is in the same logical group */
+        dummy = lapic_read(logical_dest);
+        lapic_write(logical_dest, APIC_LOGICAL_ID(cpu) << 24);
+    }
+
+    dummy = lapic_read(lvt_lint0);
+    lapic_write(lvt_lint0, dummy | LAPIC_DISABLE);
+    dummy = lapic_read(lvt_lint1);
+    lapic_write(lvt_lint1, dummy | LAPIC_DISABLE);
+    dummy = lapic_read(lvt_performance_monitor);
+    lapic_write(lvt_performance_monitor, dummy | LAPIC_DISABLE);
     if (cpu > 0)
       {
-        dummy = lapic->lvt_timer.r;
-        lapic->lvt_timer.r = dummy | LAPIC_DISABLE;
+        dummy = lapic_read(lvt_timer);
+        lapic_write(lvt_timer, dummy | LAPIC_DISABLE);
       }
-    dummy = lapic->task_pri.r;
-    lapic->task_pri.r = 0;
+    dummy = lapic_read(task_pri);
+    lapic_write(task_pri, 0);
 
     /* Enable LAPIC to send or recieve IPI/SIPIs.  If the IOAPICs have no
      * EOI register, the EOI of a level-triggered interrupt has to go on
      * to them from here, see ioapic_irq_eoi. */
-    dummy = lapic->spurious_vector.r;
-    lapic->spurious_vector.r = IOAPIC_SPURIOUS_BASE
+    dummy = lapic_read(spurious_vector);
+    lapic_write(spurious_vector, IOAPIC_SPURIOUS_BASE
 			     | (has_irq_specific_eoi
-				? LAPIC_ENABLE_DIRECTED_EOI : 0);
+				? LAPIC_ENABLE_DIRECTED_EOI : 0));
 
-    lapic->error_status.r = 0;
+    lapic_write(error_status, 0);
 
     cpu_intr_restore(flags);
 
@@ -468,7 +509,7 @@ lapic_eoi(void)
             }
     }
 
-    lapic->eoi.r = 0;
+    lapic_write(eoi, 0);
 }
 
 #define HPET32(x) *((volatile uint32_t *)((uint8_t *)hpet_addr + x))

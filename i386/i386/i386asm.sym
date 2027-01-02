@@ -51,6 +51,7 @@
 expr	CALL_AST_CHECK
 expr	CALL_PMAP_UPDATE
 expr	CALL_IO_PERM_UPDATE
+expr	CALL_APIC_ERROR
 
 offset	ApicLocalUnit		lu	apic_id		APIC_ID
 

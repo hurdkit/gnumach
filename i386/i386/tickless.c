@@ -154,7 +154,7 @@ tickless_machine_idle(void)
 #endif
 
 			tk_ap_stopped[cpu_number()] = 1;
-			lapic->lvt_timer.r |= LAPIC_DISABLE;
+			lapic_write(lvt_timer, lapic_read(lvt_timer) | LAPIC_DISABLE);
 		}
 		machine_halt_if_idle(cpu_number());
 		return 1;

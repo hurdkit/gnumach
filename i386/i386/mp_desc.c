@@ -241,7 +241,7 @@ cpu_control(int cpu, const int *info, unsigned int count)
 void
 interrupt_processor(int cpu)
 {
-	smp_pmap_update(APIC_LOGICAL_ID(cpu));
+	smp_pmap_update(cpu);
 }
 
 static __attribute__((noreturn)) void

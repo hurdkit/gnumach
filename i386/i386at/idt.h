@@ -46,6 +46,9 @@
 /* I/O permission bitmap updates */
 #define CALL_IO_PERM_UPDATE 0xfc
 
+/* Errors found by the local APIC */
+#define CALL_APIC_ERROR 0xfe
+
 #include <i386/idt-gen.h>
 
 #ifndef __ASSEMBLER__

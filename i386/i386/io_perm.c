@@ -323,7 +323,7 @@ io_perm_update_remote (task_t target_task, unsigned char *iopb, io_port_t size)
 
       sequences[cpu] = sequence;
       notified[cpu] = TRUE;
-      smp_io_perm_update (APIC_LOGICAL_ID (cpu));
+      smp_io_perm_update (cpu);
     }
 
   for (cpu = 0; cpu < NCPUS; cpu++)
@@ -352,7 +352,7 @@ io_perm_update_remote (task_t target_task, unsigned char *iopb, io_port_t size)
 		  printf ("I/O permission update timed out on CPU %d\n", cpu);
 		  break;
 		}
-	      smp_io_perm_update (APIC_LOGICAL_ID (cpu));
+	      smp_io_perm_update (cpu);
 	    }
 	  cpu_pause ();
 	}

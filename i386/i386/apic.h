@@ -27,7 +27,10 @@
 
 #include <stdint.h>
 
+#include <stddef.h>
+#include <kern/macros.h>
 #include <mach/boolean.h>
+#include <i386/msr.h>
 
 typedef struct ApicReg {
         uint32_t r;	/* the actual register */
@@ -288,10 +291,29 @@ void hpet_mdelay(uint32_t ms);
 extern int timer_pin;
 extern void intnull(int unit);
 extern volatile ApicLocalUnit* lapic;
+extern boolean_t lapic_x2apic;
 extern int cpu_id_lut[];
 extern uint32_t *hpet_addr;
 extern uint8_t apic_id_mask;
 extern struct irqinfo irqinfo[];
+
+/*
+ * A register of the local APIC: an MSR if it is in x2APIC mode, else a word
+ * in memory.
+ */
+#define LAPIC_MSR(reg) \
+    (APIC_X2APIC_MSR_BASE + offsetof(ApicLocalUnit, reg) / sizeof(ApicReg))
+
+#define lapic_read(reg) \
+    (lapic_x2apic ? (uint32_t) rdmsr(LAPIC_MSR(reg)) : lapic->reg.r)
+
+#define lapic_write(reg, value) \
+MACRO_BEGIN \
+    if (lapic_x2apic) \
+        wrmsr(LAPIC_MSR(reg), (uint32_t) (value)); \
+    else \
+        lapic->reg.r = (value); \
+MACRO_END
 
 #endif
 
@@ -314,6 +336,8 @@ extern struct irqinfo irqinfo[];
 #define LAPIC_LEVEL_TRIGGERED          0x8000
 
 #define LAPIC_ENABLE                   0x100
+/* In the error status: checksum, accept, redirection, illegal vector */
+#define LAPIC_SEND_ERRORS              0x35
 #define LAPIC_FOCUS                    0x200
 #define LAPIC_ENABLE_DIRECTED_EOI      0x1000
 #define LAPIC_DISABLE                  0x10000
@@ -341,6 +365,7 @@ extern struct irqinfo irqinfo[];
 #define APIC_MSR_BSP                   0x100 /* Processor is a BSP */
 #define APIC_MSR_X2APIC                0x400 /* LAPIC is in x2APIC mode */
 #define APIC_MSR_ENABLE                0x800 /* LAPIC is enabled */
+#define APIC_X2APIC_MSR_BASE           0x800 /* First register in x2APIC mode */
 
 /* Since Logical Destination Register only has 8 bits of mask,
  * we can only address 8 unique groups of cpus for IPIs.  */
