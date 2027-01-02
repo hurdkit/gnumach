@@ -1801,9 +1801,11 @@ struct vm_page *
 vm_page_alloc_pa(unsigned int order, unsigned int selector, unsigned short type)
 {
     struct vm_page *page;
-    unsigned int i;
+    unsigned int i, next;
 
     const unsigned int seg_index = vm_page_select_alloc_seg(selector);
+
+    next = seg_index;
 
 retry:
     simple_lock(&vm_page_queue_free_lock);
@@ -1819,11 +1821,28 @@ retry:
       {
 	simple_unlock(&vm_page_queue_free_lock);
 
-	for (i = seg_index; i < vm_page_segs_size; i--)
-	  if (vm_page_seg_balance(vm_page_seg_get(i), TRUE))
+	/*
+	 * Each round makes one page free, by moving it to another segment.
+	 * A block can take many rounds, or not come about at all.  So do
+	 * not return to an earlier segment for a block, or the same pages
+	 * could be moved back and forth for ever.
+	 */
+	if (order == 0)
+	  next = seg_index;
+
+	for (; next < vm_page_segs_size; next--)
+	  if (vm_page_seg_balance(vm_page_seg_get(next), TRUE))
 	    goto retry;
 
-	panic("vm_page: privileged thread unable to allocate page");
+	/*
+	 * A privileged thread has to get a page.  But there can be free
+	 * memory without a block of contiguous pages in it, and whoever
+	 * asks for one expects that.
+	 */
+	if (order == 0)
+	  panic("vm_page: privileged thread unable to allocate page");
+
+	simple_lock(&vm_page_queue_free_lock);
       }
 
     return NULL;

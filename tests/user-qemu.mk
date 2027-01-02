@@ -299,6 +299,7 @@ USER_TESTS := \
 	tests/test-vm-proxy-dead \
 	tests/test-vm-proxy-nested \
 	tests/test-syscalls \
+	tests/test-vm-contiguous \
 	tests/test-write-protect \
 	tests/test-wire-future \
 	tests/test-vm-copy-reuse \
