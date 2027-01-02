@@ -344,6 +344,7 @@ void cpu_launch_first_thread(thread_t th)
 	th->last_processor = cpu_to_processor(mycpu);
 #endif	/* NCPUS > 1 */
 	timer_switch(&th->system_timer);
+	thread_charge(THREAD_NULL);
 
 	PMAP_ACTIVATE_USER(vm_map_pmap(th->task->map), th, mycpu);
 

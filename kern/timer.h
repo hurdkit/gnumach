@@ -130,6 +130,20 @@ extern void	timer_switch(timer_t);
 
 extern void		timer_read(timer_t, time_value64_t *);
 extern void		thread_read_times(thread_t, time_value64_t *, time_value64_t *);
+
+/*
+ *	Where there is a time stamp counter, thread_read_times gives the
+ *	time a thread has run, and not the number of clock ticks which
+ *	found it running.
+ */
+#if	defined(__i386__) || defined(__x86_64__)
+#define	THREAD_TSC_TIME		1
+extern void		thread_charge(thread_t);
+#else
+#define	THREAD_TSC_TIME		0
+#define	thread_charge(thread)	((void) 0)
+#endif
+
 extern unsigned		timer_delta(timer_t, timer_save_t);
 extern void		timer_normalize(timer_t);
 extern void		timer_init(timer_t);

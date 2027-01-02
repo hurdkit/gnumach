@@ -269,6 +269,7 @@ void clock_interrupt(
 		timer_bump(&thread->system_timer, usec);
 	}
 #endif	/* STAT_TIME */
+	thread_charge(thread);
 
 	/*
 	 *	Increment the CPU time statistics.

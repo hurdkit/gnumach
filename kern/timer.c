@@ -31,6 +31,12 @@
 #include <mach/time_value.h>
 #include <kern/timer.h>
 #include <kern/cpu_number.h>
+#include <kern/mach_clock.h>
+#if	THREAD_TSC_TIME
+#include <machine/locore.h>
+#include <machine/percpu.h>
+#include <machine/proc_reg.h>
+#endif
 
 #include <kern/assert.h>
 #include <kern/macros.h>
@@ -408,11 +414,146 @@ timer_read(
 	TIMER_TO_TIME_VALUE64(tv, &temp);
 }
 
+#if	THREAD_TSC_TIME
+
+static boolean_t	tsc_calibrated = FALSE;
+static uint64_t		tsc_ns;		/* nanoseconds per cycle, times 2^32 */
+
+/* x * factor / 2^32, where the product does not fit into 64 bits.  */
+static uint64_t tsc_scale(uint64_t x, uint64_t factor)
+{
+	uint64_t	high = x >> 32, low = (uint32_t) x;
+
+	return high * factor + low * (factor >> 32)
+	       + ((low * (uint32_t) factor) >> 32);
+}
+
+/* a / b, times 2^32.  */
+static uint64_t tsc_ratio(uint64_t a, uint64_t b)
+{
+	for (; a >> 32; a >>= 1)
+		b >>= 1;
+	return (a << 32) / b;
+}
+
+/*
+ *	Find out how long a cycle is, in the first second after the clock has
+ *	started.  Only the master processor does this, with its own counter.
+ */
+static void tsc_calibrate(uint64_t tsc)
+{
+	static uint64_t	(*clock)(void);
+	static uint64_t	first_tsc, first_ns;
+	uint64_t	ns = hpclock_read_ns != NULL ? hpclock_read_ns()
+			     : (uint64_t) elapsed_ticks * tick * 1000;
+	int64_t		passed = ns - first_ns;
+
+	if (first_tsc == 0 || clock != hpclock_read_ns) {
+		clock = hpclock_read_ns;
+		first_tsc = tsc;
+		first_ns = ns;
+	} else if (passed >= 1000000000 && tsc > first_tsc) {
+		tsc_ns = tsc_ratio(passed, tsc - first_tsc);
+		barrier();
+		tsc_calibrated = TRUE;
+	}
+}
+
+/*
+ *	Charge a thread with the cycles this processor has spent on it since
+ *	the last call.  Called at splsched when another thread takes over,
+ *	and by the clock interrupt, so that other processors see a time
+ *	which is at most a tick old.
+ */
+void thread_charge(thread_t thread)
+{
+	uint64_t	*since = percpu_ptr(uint64_t, run_since);
+	uint64_t	now;
+
+	if (!CPU_HAS_FEATURE(CPU_FEATURE_TSC))
+		return;
+
+	now = read_tsc();
+	if (thread != THREAD_NULL) {
+		/* The i386 needs two steps to read or write the sum.  Its
+		   processors see each other's writes in order.  */
+		thread->run_seq++;
+		barrier();
+		thread->run_tsc += now - *since;
+		barrier();
+		thread->run_seq++;
+	}
+	*since = now;
+
+	if (!tsc_calibrated && cpu_number() == master_cpu)
+		tsc_calibrate(now);
+}
+
+/* The cycles a thread has run.  */
+static uint64_t thread_cycles(thread_t thread)
+{
+	uint64_t	cycles;
+	unsigned int	seq;
+
+	if (thread == current_thread())
+		return thread->run_tsc + read_tsc()
+		       - *percpu_ptr(uint64_t, run_since);
+
+	do {
+		seq = thread->run_seq;
+		barrier();
+		cycles = thread->run_tsc;
+		barrier();
+	} while ((seq & 1) || seq != thread->run_seq);
+
+	return cycles;
+}
+
+/*
+ *	Put the measured time in place of the ticks.  They still say how it
+ *	splits up into user and system time.  That proportion changes, and
+ *	the time of a thread on another processor is a bit old, so take care
+ *	that no time is less than what was told before.
+ */
+static void thread_measured_times(
+	thread_t	thread,
+	time_value64_t	*user_time_p,
+	time_value64_t	*system_time_p)
+{
+	uint64_t	user, system, total;
+
+	user = user_time_p->seconds * 1000000000ULL + user_time_p->nanoseconds;
+	system = system_time_p->seconds * 1000000000ULL + system_time_p->nanoseconds;
+	total = user + system;
+
+	if (tsc_calibrated) {
+		uint64_t ticks = total;
+
+		total = tsc_scale(thread_cycles(thread), tsc_ns);
+		user = system == 0 ? total
+		       : tsc_scale(total, tsc_ratio(user, ticks));
+	}
+
+	if (total < thread->last_user_ns + thread->last_system_ns)
+		total = thread->last_user_ns + thread->last_system_ns;
+	if (user < thread->last_user_ns)
+		user = thread->last_user_ns;
+	if (total - user < thread->last_system_ns)
+		user = total - thread->last_system_ns;
+	system = total - user;
+	thread->last_user_ns = user;
+	thread->last_system_ns = system;
+
+	user_time_p->seconds = user / 1000000000;
+	user_time_p->nanoseconds = user % 1000000000;
+	system_time_p->seconds = system / 1000000000;
+	system_time_p->nanoseconds = system % 1000000000;
+}
+#endif	/* THREAD_TSC_TIME */
+
 /*
  *	thread_read_times reads the user and system times from a thread.
- *	Time accumulated since last timestamp is not included.  Should
- *	be called at splsched() to avoid having user and system times
- *	be out of step.  Doesn't care if caller locked thread.
+ *	Called at splsched() with the thread locked.
  *
  *      Needs to be kept coherent with thread_read_times ahead.
  */
@@ -423,6 +564,9 @@ void	thread_read_times(
 {
 	timer_read(&thread->user_timer, user_time_p);
 	timer_read(&thread->system_timer, system_time_p);
+#if	THREAD_TSC_TIME
+	thread_measured_times(thread, user_time_p, system_time_p);
+#endif
 }
 
 #if	MACH_DEBUG

@@ -245,6 +245,7 @@ thread_handoff(
 #endif	/* NCPUS > 1 */
 
 	ast_context(new, cpu_number());
+	thread_charge(old);
 	timer_switch(&new->system_timer);
 
 	/*

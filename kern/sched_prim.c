@@ -706,6 +706,7 @@ boolean_t thread_invoke(
 		     *	switch to its timer.
 		     */
 		    ast_context(new_thread, cpu_number());
+		    thread_charge(old_thread);
 		    timer_switch(&new_thread->system_timer);
 
 		    stack_handoff(old_thread, new_thread);
@@ -838,6 +839,7 @@ boolean_t thread_invoke(
 	 *	Set up ast context of new thread and switch to its timer.
 	 */
 	ast_context(new_thread, cpu_number());
+	thread_charge(old_thread);
 	timer_switch(&new_thread->system_timer);
 
 	/*

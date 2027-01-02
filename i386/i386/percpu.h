@@ -74,6 +74,7 @@ struct percpu {
     int			cpu_id;
     struct processor	processor;
     thread_t		active_thread;
+    uint64_t		run_since;	/* counter when it was last charged */
     vm_offset_t		active_stack;
     /* Last FS/GS bases written by switch_ktss() on this CPU.
      * Lets the next switch skip serializing wrmsrs when the

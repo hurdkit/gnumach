@@ -215,6 +215,12 @@ struct thread {
 	timer_data_t	system_timer;	/* system mode timer */
 	timer_save_data_t user_timer_save;  /* saved user timer value */
 	timer_save_data_t system_timer_save;  /* saved sys timer val. */
+#if	THREAD_TSC_TIME
+	uint64_t	run_tsc;	/* cycles this thread has run */
+	volatile unsigned int run_seq;	/* odd while run_tsc changes */
+	uint64_t	last_user_ns;	/* times told last */
+	uint64_t	last_system_ns;
+#endif
 	unsigned int	cpu_delta;	/* cpu usage since last update */
 	unsigned int	sched_delta;	/* weighted cpu usage since update */
 

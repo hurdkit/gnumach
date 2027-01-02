@@ -339,6 +339,7 @@ USER_TESTS := \
 	tests/test-intr-orphan \
 	tests/test-intr-share \
 	tests/test-thread-state \
+	tests/test-thread-run-time \
 	tests/test-thread-state-fp \
 	tests/test-thread-switch \
 	tests/test-exception-reply-port \
