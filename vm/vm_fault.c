@@ -908,12 +908,12 @@ vm_fault_return_t vm_fault_page(
 			 *
 			 *	XXXO If we know that only one map has
 			 *	access to this page, then we could
-			 *	avoid the pmap_page_protect() call.
+			 *	avoid the vm_page_protect() call.
 			 */
 
+			vm_page_protect(m, VM_PROT_NONE);
 			vm_page_lock_queues();
 			vm_page_deactivate(m);
-			pmap_page_protect(m->phys_addr, VM_PROT_NONE);
 			vm_page_unlock_queues();
 
 			/*
@@ -1071,10 +1071,8 @@ vm_fault_return_t vm_fault_page(
 			 *	pmaps use it.)
 			 */
 
-			vm_page_lock_queues();
-			pmap_page_protect(m->phys_addr, VM_PROT_NONE);
+			vm_page_protect(m, VM_PROT_NONE);
 			copy_m->dirty = TRUE;
-			vm_page_unlock_queues();
 
 			/*
 			 *	If there's a pager, then immediately
@@ -1226,6 +1224,68 @@ vm_fault_return_t vm_fault_page(
 		return VM_FAULT_INTERRUPTED;
 
 #undef	RELEASE_PAGE
+}
+
+/*
+ *	vm_fault_take_wiring:
+ *
+ *	Wire a page which is going to be mapped at an address with the
+ *	wired mark.
+ *
+ *	In the map of a task, each mapping with this mark stands for one
+ *	wiring of the page which it maps, and there is no other wiring for
+ *	the map entry.  Whoever takes the mark or the mapping away gives
+ *	the wiring back: vm_fault_unwire, or vm_page_protect if the page is
+ *	replaced by a copy.  So unwiring never has to guess which page was
+ *	wired.  If the page is mapped here with the mark already, for
+ *	example because another thread was faster, the new mapping gets
+ *	the wiring of the old one.
+ *
+ *	The page must be busy, and its object must be locked.
+ */
+static void vm_fault_take_wiring(
+	pmap_t		pmap,
+	vm_offset_t	va,
+	vm_page_t	m)
+{
+	phys_addr_t	pa;
+
+	if (pmap != kernel_pmap &&
+	    pmap_unwire(pmap, &va, va + PAGE_SIZE, &pa)) {
+		assert(pa == m->phys_addr);
+		return;
+	}
+
+	vm_page_lock_queues();
+	vm_page_wire(m);
+	vm_page_unlock_queues();
+}
+
+/*
+ *	vm_fault_leave_wiring:
+ *
+ *	A page is going to be mapped at an address without the wired mark.
+ *	If it is mapped there with the mark already, give the wiring back.
+ *	This happens after an entry could not be wired: a page fault which
+ *	began before that may still have entered its page with the mark.
+ *
+ *	The page must be busy, and its object must be locked.
+ */
+static void vm_fault_leave_wiring(
+	pmap_t		pmap,
+	vm_offset_t	va,
+	vm_page_t	m)
+{
+	phys_addr_t	pa;
+
+	if (pmap == kernel_pmap ||
+	    !pmap_unwire(pmap, &va, va + PAGE_SIZE, &pa))
+		return;
+
+	assert(pa == m->phys_addr);
+	vm_page_lock_queues();
+	vm_page_unwire(m);
+	vm_page_unlock_queues();
 }
 
 /*
@@ -1524,9 +1584,15 @@ kern_return_t vm_fault(
 	}
 
 	/*
-	 *	It's critically important that a wired-down page be faulted
-	 *	only once in each map for which it is wired.
+	 *	The wiring has to be there before the mapping which
+	 *	stands for it.  Pages in the kernel's maps are only
+	 *	wired when that is asked for.
 	 */
+
+	if (!wired)
+		vm_fault_leave_wiring(map->pmap, vaddr, m);
+	else if (change_wiring || map->pmap != kernel_pmap)
+		vm_fault_take_wiring(map->pmap, vaddr, m);
 
 	vm_object_unlock(m->object);
 
@@ -1548,9 +1614,7 @@ kern_return_t vm_fault(
 	vm_object_lock(m->object);
 	vm_page_lock_queues();
 	if (change_wiring) {
-		if (wired)
-			vm_page_wire(m);
-		else
+		if (!wired)
 			vm_page_unwire(m);
 	} else {
 		/*
@@ -1593,6 +1657,68 @@ kern_return_t vm_fault(
 }
 
 /*
+ *	vm_fault_unwire_next:
+ *
+ *	Find the first mapping from *VA on, but before END, which has the
+ *	wired mark, in an entry of a task's map.  Take the mark away and
+ *	give back the wiring which it stands for.  Return whether there was
+ *	one, and its address in *VA.
+ */
+static boolean_t vm_fault_unwire_next(
+	pmap_t		pmap,
+	vm_map_entry_t	entry,
+	vm_offset_t	*va,
+	vm_offset_t	end)
+{
+	vm_object_t	object, shadow;
+	vm_offset_t	offset;
+	vm_page_t	m;
+	phys_addr_t	pa;
+
+	/*
+	 *	The page is in the object of the entry, or in one which
+	 *	that object shadows.  It stays in this chain while its
+	 *	first object is locked, and then each next one, so take
+	 *	the mark away under this lock.
+	 */
+
+	object = entry->object.vm_object;
+	vm_object_lock(object);
+
+	if (!pmap_unwire(pmap, va, end, &pa)) {
+		vm_object_unlock(object);
+		return FALSE;
+	}
+
+	offset = entry->offset + (*va - entry->vme_start);
+
+	for (;;) {
+		m = vm_page_lookup(object, offset);
+		if (m != VM_PAGE_NULL && m->phys_addr == pa)
+			break;
+
+		shadow = object->shadow;
+		assert(shadow != VM_OBJECT_NULL);
+		offset += object->shadow_offset;
+		vm_object_lock(shadow);
+		vm_object_unlock(object);
+		object = shadow;
+	}
+
+	vm_page_lock_queues();
+	vm_page_unwire(m);
+	vm_page_unlock_queues();
+
+	/*
+	 *	Somebody may wait until the page is not wired any more.
+	 */
+	PAGE_WAKEUP(m);
+	vm_object_unlock(object);
+
+	return TRUE;
+}
+
+/*
  *	vm_fault_unwire_range:
  *
  *	Unwire the pages of an entry between two addresses, which must both
@@ -1614,6 +1740,23 @@ static void vm_fault_unwire_range(
 
 	object = (entry->is_sub_map)
 			? VM_OBJECT_NULL : entry->object.vm_object;
+
+	if (pmap != kernel_pmap) {
+		/*
+		 *	The mappings know which pages are wired.  There
+		 *	may be none now, or others than those which the
+		 *	entry was wired with.
+		 */
+		if (object == VM_OBJECT_NULL || pmap_wired_count(pmap) == 0)
+			return;
+
+		for (va = start;
+		     vm_fault_unwire_next(pmap, entry, &va, end);
+		     va += PAGE_SIZE)
+			continue;
+
+		return;
+	}
 
 	/*
 	 *	Since the pages are wired down, we must be able to
@@ -1704,7 +1847,13 @@ kern_return_t vm_fault_wire(
 			kr = vm_fault(map, va, VM_PROT_NONE, TRUE,
 				      FALSE, vm_fault_no_continuation);
 		if (kr != KERN_SUCCESS) {
-			vm_fault_unwire_range(map, entry, entry->vme_start, va);
+			/*
+			 *	Other threads of a task may have wired
+			 *	pages behind this one with a page fault.
+			 */
+			vm_fault_unwire_range(map, entry, entry->vme_start,
+					      pmap == kernel_pmap
+					      ? va : end_addr);
 			pmap_pageable(pmap, entry->vme_start, end_addr, TRUE);
 			return kr;
 		}
@@ -1768,16 +1917,6 @@ kern_return_t vm_fault_wire_fast(
 /*
  *	Recovery actions
  */
-
-#undef	RELEASE_PAGE
-#define RELEASE_PAGE(m)					\
-MACRO_BEGIN						\
-	PAGE_WAKEUP_DONE(m);				\
-	vm_page_lock_queues();				\
-	vm_page_unwire(m);				\
-	vm_page_unlock_queues();			\
-MACRO_END
-
 
 #undef	UNLOCK_THINGS
 #define UNLOCK_THINGS					\
@@ -1852,13 +1991,11 @@ MACRO_END
 	}
 
 	/*
-	 *	Wire the page down now.  All bail outs beyond this
-	 *	point must unwire the page.
+	 *	Give up if the page is being written and there's a copy object
 	 */
-
-	vm_page_lock_queues();
-	vm_page_wire(m);
-	vm_page_unlock_queues();
+	if ((object->copy != VM_OBJECT_NULL) && (prot & VM_PROT_WRITE)) {
+		GIVE_UP;
+	}
 
 	/*
 	 *	Mark page busy for other threads.
@@ -1868,12 +2005,9 @@ MACRO_END
 	assert(!m->absent);
 
 	/*
-	 *	Give up if the page is being written and there's a copy object
+	 *	Wire the page down now.
 	 */
-	if ((object->copy != VM_OBJECT_NULL) && (prot & VM_PROT_WRITE)) {
-		RELEASE_PAGE(m);
-		GIVE_UP;
-	}
+	vm_fault_take_wiring(map->pmap, va, m);
 
 	/*
 	 *	Put this page into the physical map.

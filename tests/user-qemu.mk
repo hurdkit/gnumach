@@ -317,6 +317,7 @@ USER_TESTS := \
 	tests/test-quantum-rotation \
 	tests/test-suspend-scan \
 	tests/test-oolports \
+	tests/test-vm-wiring-moves \
 	tests/test-msg-dead-right \
 	tests/test-vm-partial-free \
 	tests/test-vm-copy-in-place \
@@ -422,6 +423,9 @@ tests/test-vm-copy-in-place.iso: GNUMACH_ARGS += default_pset_cpus=2
 tests/test-vm-wire-fails: QEMU_OPTS += -m 512
 tests/test-vm-wire-fails: TEST_TIME_LIMIT = 300
 tests/test-vm-wire-fails.iso: GNUMACH_ARGS += default_pset_cpus=100
+
+# One thread writes the pages while another one has them wired.
+tests/test-vm-wiring-moves.iso: GNUMACH_ARGS += default_pset_cpus=2
 
 # In these, two threads use the same port at a time.
 tests/test-vm-pager-port-refs.iso: GNUMACH_ARGS += default_pset_cpus=2

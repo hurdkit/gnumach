@@ -1509,6 +1509,40 @@ vm_map_entry_reset_wired(vm_map_t map, vm_map_entry_t entry)
 }
 
 /*
+ *	vm_map_entry_release_wirings:
+ *
+ *	Give back the wirings of an entry of a task's map, before all its
+ *	mappings are removed.  Each mapping with the wired mark stands for
+ *	one: see vm_fault_take_wiring.  There may be some even if the entry
+ *	is not wired, see vm_fault_leave_wiring.
+ *
+ *	The entries of the kernel's maps are left alone.
+ */
+static void
+vm_map_entry_release_wirings(vm_map_t map, vm_map_entry_t entry)
+{
+	if (vm_map_pmap(map) != kernel_pmap)
+		vm_fault_unwire(map, entry);
+}
+
+/*
+ *	vm_map_entry_pmap_protect:
+ *
+ *	Restrict the access which the mappings of an entry allow.
+ */
+static void
+vm_map_entry_pmap_protect(vm_map_t map, vm_map_entry_t entry, vm_prot_t prot)
+{
+	/*
+	 *	pmap_protect removes the mappings in these cases.
+	 */
+	if (((prot & VM_PROT_READ) == 0) || ((prot & ~VM_PROT_ALL) != 0))
+		vm_map_entry_release_wirings(map, entry);
+
+	pmap_protect(vm_map_pmap(map), entry->vme_start, entry->vme_end, prot);
+}
+
+/*
  *	vm_map_entry_finish_wiring: correct an entry whose wiring failed
  *
  *	vm_map_pageable_scan marks such an entry with wired_access VM_PROT_NONE
@@ -1885,10 +1919,9 @@ static kern_return_t vm_map_pageable_scan(
 	 * A second scan would need the map's write lock, which this read lock
 	 * excludes, so no other thread changes these counters meanwhile.  A
 	 * thread which faults takes wired_count only to decide whether to
-	 * wire the page it maps (vm_map_lookup); what keeps a wired page
-	 * resident is the page's own wire count, and the wired mark in the
-	 * page table only keeps pmap_collect from freeing that page table
-	 * and counts statistics (i386/intel/pmap.c).
+	 * wire the page it maps (vm_map_lookup).  If it did so before this,
+	 * its page stays wired until the mapping is removed: the wired mark in
+	 * the page table says so.
 	 */
 
 	if (vm_map_pmap(map) == kernel_pmap) {
@@ -2033,9 +2066,8 @@ kern_return_t vm_map_protect(
 		 */
 
 		if (current->protection != old_prot) {
-			pmap_protect(map->pmap, current->vme_start,
-					current->vme_end,
-					current->protection);
+			vm_map_entry_pmap_protect(map, current,
+						  current->protection);
 		}
 
 		next = current->vme_next;
@@ -2444,7 +2476,8 @@ void vm_map_entry_delete(
 	    if (entry->wired_count != 0) {
 		vm_map_entry_reset_wired(map, entry);
 		vm_fault_unwire(map, entry);
-	    }
+	    } else
+		vm_map_entry_release_wirings(map, entry);
 
 	    /*
 	     *	If the object is shared, we must remove
@@ -3104,6 +3137,8 @@ start_pass_1:
 		    ((object == VM_OBJECT_NULL) || object->temporary)) {
 			vm_object_t	old_object = entry->object.vm_object;
 			vm_offset_t	old_offset = entry->offset;
+
+			vm_map_entry_release_wirings(dst_map, entry);
 
 			entry->object = copy_entry->object;
 			entry->offset = copy_entry->offset;
@@ -4562,7 +4597,7 @@ make_continuation:
 				if (!src_destroy ||
 				    src_object->use_shared_copy)
 				{
-				    pmap_page_protect(m->phys_addr,
+				    vm_page_protect(m,
 						  src_entry->protection
 						& ~m->page_lock
 						& ~VM_PROT_WRITE);
@@ -4783,7 +4818,6 @@ retry:
 				    	vm_map_clip_end(src_map, src_entry,
 						src_start + src_size);
 
-					assert(src_entry->wired_count > 0);
 					vm_map_entry_reset_wired(src_map, src_entry);
 					unwire_end = src_entry->vme_end;
 				        pmap_pageable(vm_map_pmap(src_map),
@@ -4791,9 +4825,18 @@ retry:
 				    }
 
 				    /*
-				     *	Step 2: Unwire the page.
-				     *	pmap_remove handles this for us.
+				     *	Step 2: Unwire the page.  The
+				     *	wiring is taken away below.
 				     */
+				    if (vm_map_pmap(src_map) != kernel_pmap) {
+					phys_addr_t	pa;
+
+					(void) pmap_unwire(vm_map_pmap(src_map),
+							   &page_vaddr,
+							   page_vaddr
+							   + PAGE_SIZE,
+							   &pa);
+				    }
 				    vm_object_lock(src_object);
 				}
 
@@ -4967,9 +5010,7 @@ vm_map_t vm_map_fork(vm_map_t old_map)
 
 			    if (!old_entry->needs_copy &&
 				(old_entry->protection & VM_PROT_WRITE)) {
-			    	pmap_protect(vm_map_pmap(old_map),
-					     old_entry->vme_start,
-					     old_entry->vme_end,
+				vm_map_entry_pmap_protect(old_map, old_entry,
 					     old_entry->protection &
 					     	~VM_PROT_WRITE);
 			    }
@@ -5045,6 +5086,16 @@ vm_map_t vm_map_fork(vm_map_t old_map)
 					 */
 
 					if (src_needs_copy && !old_entry->needs_copy) {
+						/*
+						 *	Without read access this
+						 *	removes the mappings.
+						 */
+						if ((old_entry->protection &
+						     VM_PROT_READ) == 0)
+							vm_map_entry_release_wirings(
+								old_map,
+								old_entry);
+
 						vm_object_pmap_protect(
 							old_entry->object.vm_object,
 							old_entry->offset,

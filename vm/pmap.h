@@ -137,8 +137,11 @@ extern void		pmap_deactivate(pmap_t, thread_t, int);
  *	Routines that operate on physical addresses.
  */
 
-/* Restrict access to page. */
-void pmap_page_protect(phys_addr_t pa, vm_prot_t prot);
+/*
+ * Restrict access to page.  Return how many wired mappings of tasks were
+ * removed: see vm_page_protect.
+ */
+unsigned int pmap_page_protect(phys_addr_t pa, vm_prot_t prot);
 
 /*
  *	Routines to manage reference/modify bits based on
@@ -173,6 +176,13 @@ int pmap_whatis(pmap_t, vm_offset_t);
 
 /* Specify pageability.  */
 extern void		pmap_change_wiring(pmap_t, vm_offset_t, boolean_t);
+
+/*
+ * Take the wired mark away from the first mapping in a range which has it.
+ * Return whether there is one, its address, and that of the page.
+ */
+extern boolean_t	pmap_unwire(pmap_t pmap, vm_offset_t *va,
+				    vm_offset_t end, phys_addr_t *pa);
 
 /*
  *	Optional routines

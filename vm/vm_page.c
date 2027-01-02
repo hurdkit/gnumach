@@ -2036,6 +2036,43 @@ vm_page_unwire(struct vm_page *page)
 }
 
 /*
+ * Restrict the access to a page in all its mappings.
+ *
+ * In the map of a task, a mapping with the wired mark stands for one wiring
+ * of the page which it maps. When such a mapping is removed, its wiring is
+ * given back here. The map entry is still wired, so the next access wires the
+ * page which is there then. That may be another one, if this page has been
+ * replaced by a copy.
+ *
+ * The object containing the page must be locked, but not the page queues.
+ */
+void
+vm_page_protect(struct vm_page *page, vm_prot_t prot)
+{
+    unsigned int nr_unwired;
+
+    assert(vm_object_lock_taken(page->object));
+
+    nr_unwired = pmap_page_protect(page->phys_addr, prot);
+
+    if (nr_unwired == 0) {
+        return;
+    }
+
+    vm_page_lock_queues();
+
+    while (nr_unwired != 0) {
+        vm_page_unwire(page);
+        nr_unwired--;
+    }
+
+    vm_page_unlock_queues();
+
+    /* Somebody may wait until the page is not wired any more. */
+    PAGE_WAKEUP(page);
+}
+
+/*
  * Returns the given page to the inactive list, indicating that
  * no physical maps have access to this page.
  * [Used by the physical mapping system.]

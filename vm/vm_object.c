@@ -983,8 +983,7 @@ void vm_object_pmap_protect(
 			(p->offset < end)) {
 			if ((pmap == PMAP_NULL) ||
 			    vm_object_pmap_protect_by_page) {
-			    pmap_page_protect(p->phys_addr,
-					      prot & ~p->page_lock);
+			    vm_page_protect(p, prot & ~p->page_lock);
 			} else {
 			    vm_offset_t	start =
 					pmap_start +
@@ -1057,7 +1056,7 @@ void vm_object_pmap_remove(
 		if (!p->fictitious &&
 		    (start <= p->offset) &&
 		    (p->offset < end))
-			pmap_page_protect(p->phys_addr, VM_PROT_NONE);
+			vm_page_protect(p, VM_PROT_NONE);
 	     }
 
 	     if (object->shadow == VM_OBJECT_NULL)
@@ -1453,7 +1452,7 @@ static kern_return_t vm_object_copy_call(
 		(p->offset < src_end) &&
 		!(p->page_lock & VM_PROT_WRITE)) {
 		p->page_lock |= VM_PROT_WRITE;
-		pmap_page_protect(p->phys_addr, VM_PROT_ALL & ~p->page_lock);
+		vm_page_protect(p, VM_PROT_ALL & ~p->page_lock);
 	    }
 	}
 
@@ -1684,9 +1683,8 @@ vm_object_t vm_object_copy_delayed(
 
 	queue_iterate(&src_object->memq, p, vm_page_t, listq) {
 	    if (!p->fictitious)
-		pmap_page_protect(p->phys_addr, 
-				  (VM_PROT_ALL & ~VM_PROT_WRITE &
-				   ~p->page_lock));
+		vm_page_protect(p, VM_PROT_ALL & ~VM_PROT_WRITE &
+				   ~p->page_lock);
 	}
 
 	vm_object_unlock(src_object);

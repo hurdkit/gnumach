@@ -257,6 +257,7 @@ extern void		vm_page_copy(vm_page_t src_m, vm_page_t dest_m);
 
 extern void		vm_page_wire(vm_page_t);
 extern void		vm_page_unwire(vm_page_t);
+extern void		vm_page_protect(vm_page_t, vm_prot_t);
 
 #if	MACH_VM_DEBUG
 extern unsigned int	vm_page_info(

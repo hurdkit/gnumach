@@ -1941,9 +1941,10 @@ void pmap_remove(
  *
  *	Function:
  *		Lower the permission for all mappings to a given
- *		page.
+ *		page.  Return how many wired mappings of tasks were
+ *		removed.
  */
-void pmap_page_protect(
+unsigned int pmap_page_protect(
 	phys_addr_t	phys,
 	vm_prot_t	prot)
 {
@@ -1954,13 +1955,14 @@ void pmap_page_protect(
 	pmap_t			pmap;
 	int			spl;
 	boolean_t		remove;
+	unsigned int		nr_unwired = 0;
 
 	assert(phys != vm_page_fictitious_addr);
 	if (!valid_page(phys)) {
 	    /*
 	     *	Not a managed page.
 	     */
-	    return;
+	    return 0;
 	}
 
 	/*
@@ -1972,7 +1974,7 @@ void pmap_page_protect(
 		remove = FALSE;
 		break;
 	    case VM_PROT_ALL:
-		return;	/* nothing to do */
+		return 0;	/* nothing to do */
 	    default:
 		remove = TRUE;
 		break;
@@ -2025,6 +2027,8 @@ void pmap_page_protect(
 
 		    if (*pte & INTEL_PTE_WIRED) {
 			pmap->stats.wired_count--;
+			if (pmap != kernel_pmap)
+			    nr_unwired++;
 		    }
 
 		    {
@@ -2102,6 +2106,8 @@ void pmap_page_protect(
 	}
 
 	PMAP_WRITE_UNLOCK(spl);
+
+	return nr_unwired;
 }
 
 /*
@@ -2673,6 +2679,76 @@ void pmap_change_wiring(
 	}
 
 	PMAP_READ_UNLOCK(map, spl);
+}
+
+/*
+ *	Routine:	pmap_unwire
+ *	Function:
+ *		Find the first wired mapping from *VA on, but before
+ *		END, and take its wired mark away.  Return FALSE if
+ *		there is none, else TRUE, the address of the mapping
+ *		in *VA, and that of the page in *PA.
+ *
+ *		The mapping stays, but it can be removed by
+ *		pmap_collect from now on.
+ */
+boolean_t pmap_unwire(
+	pmap_t		pmap,
+	vm_offset_t	*va,
+	vm_offset_t	end,
+	phys_addr_t	*pa)
+{
+	pt_entry_t	*pde, *pte;
+	vm_offset_t	v = *va, l;
+	boolean_t	found = FALSE;
+	int		i;
+	int		spl;
+
+	if (pmap == PMAP_NULL || pmap_wired_count(pmap) == 0)
+	    return FALSE;
+
+	PMAP_READ_LOCK(pmap, spl);
+
+	while (!found && v < end) {
+	    l = (v + PDE_MAPPED_SIZE) & ~(PDE_MAPPED_SIZE-1);
+	    if (l > end || l < v)
+		l = end;
+
+	    pde = pmap_pde(pmap, v);
+	    if (pde == PT_ENTRY_NULL || !(*pde & INTEL_PTE_VALID)) {
+		v = l;
+		continue;
+	    }
+
+	    pte = (pt_entry_t *)ptetokv(*pde);
+	    for (pte = &pte[ptenum(v)];
+		 v < l;
+		 pte += ptes_per_vm_page, v += PAGE_SIZE) {
+		if (!(*pte & INTEL_PTE_WIRED))
+		    continue;
+
+		*va = v;
+		*pa = pte_to_pa(*pte);
+		found = TRUE;
+
+		pmap->stats.wired_count--;
+		i = ptes_per_vm_page;
+		do {
+#ifdef	MACH_PV_PAGETABLES
+		    if (!(hyp_mmu_update_pte(kv_to_ma(pte), *pte & ~INTEL_PTE_WIRED)))
+			panic("%s:%d could not unwire pte %p\n",__FILE__,__LINE__,pte);
+#else	/* MACH_PV_PAGETABLES */
+		    pte_clear_bits(pte, INTEL_PTE_WIRED);
+#endif	/* MACH_PV_PAGETABLES */
+		    pte++;
+		} while (--i > 0);
+		break;
+	    }
+	}
+
+	PMAP_READ_UNLOCK(pmap, spl);
+
+	return found;
 }
 
 /*
