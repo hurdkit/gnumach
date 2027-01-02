@@ -1340,7 +1340,7 @@ void consider_task_collect(void)
 
 	if (task_collect_allowed &&
 	    (sched_tick > (task_collect_last_tick +
-			   task_collect_max_rate / (hz / 1)))) {
+			   task_collect_max_rate * SCHED_TICKS / hz))) {
 		task_collect_last_tick = sched_tick;
 		task_collect_scan();
 	}

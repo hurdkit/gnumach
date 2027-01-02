@@ -48,9 +48,10 @@
 
 /*
  *	Statistical timing uses microseconds as timer units.  17 bit shift
- *	yields priorities.  PRI_SHIFT_2 isn't needed.
+ *	yields priorities if usage is aged once a second.  PRI_SHIFT_2 isn't
+ *	needed.
  */
-#define PRI_SHIFT	17
+#define PRI_SHIFT	(17 - SCHED_TICK_SHIFT)
 
 #else	/* STAT_TIME */
 
@@ -221,8 +222,14 @@ static inline void runq_findbit(const unsigned long *bitmap, int *low) {
 }
 
 /*
- *	sched_tick increments once a second.  Used to age priorities.
+ *	sched_tick increments SCHED_TICKS times a second.  Used to age
+ *	priorities.  A thread which has computed for long gets the processor
+ *	again beside others which have not when its usage has aged, so this
+ *	says how long that takes.
  */
+
+#define SCHED_TICK_SHIFT	3
+#define SCHED_TICKS		(1 << SCHED_TICK_SHIFT)
 
 extern unsigned	sched_tick;
 

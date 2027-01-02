@@ -32,9 +32,9 @@
 
 /*
  *	Sequent requires a right shift of 17 bits to convert
- *	microseconds to priorities.
+ *	microseconds to priorities, with usage aged once a second.
  */
 
-#define	PRI_SHIFT	17
+#define	PRI_SHIFT	(17 - SCHED_TICK_SHIFT)
 
 #endif	/* _I386_SCHED_PARAM_H_ */

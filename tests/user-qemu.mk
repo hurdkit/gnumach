@@ -314,6 +314,7 @@ USER_TESTS := \
 	tests/test-vm-copy-release \
 	tests/test-quantum-rotation \
 	tests/test-suspend-scan \
+	tests/test-ageing \
 	tests/test-oolports \
 	tests/test-msg-dead-right \
 	tests/test-vm-partial-free \

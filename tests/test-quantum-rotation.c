@@ -27,8 +27,8 @@
  * usage of the others has made up for its own, which can take many quanta.
  * That case is only shown.
  *
- * The scheduler's own thread, which runs once a second, makes the threads of
- * the first processor take turns as well, so waits of a second are not enough.
+ * The scheduler's own thread, which runs several times a second, makes the
+ * threads of the first processor take turns as well.
  */
 
 #include <syscalls.h>
