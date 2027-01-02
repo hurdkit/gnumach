@@ -61,7 +61,7 @@
  * One page of bytes, used by vm_page_read_if_present.  Include only the
  * machine vm_param header so the generic VM helper macros (such as
  * page_aligned) do not leak into every consumer of mach_types.h.  The
- * MIG type in gnumach.defs must use a literal array bound, so the
+ * MIG type in hurdkit.defs must use a literal array bound, so the
  * generated stubs check that its size matches this typedef.
  */
 #ifndef PAGE_SHIFT

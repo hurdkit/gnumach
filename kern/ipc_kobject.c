@@ -59,6 +59,7 @@
 #include <kern/mach4.server.h>
 #include <kern/gnumach.server.h>
 #include <kern/experimental.server.h>
+#include <kern/hurdkit.server.h>
 
 #if MACH_DEBUG
 #include <kern/mach_debug.server.h>
@@ -174,6 +175,7 @@ ipc_kobject_server(ipc_kmsg_t request)
 	 || (routine = mach4_server_routine(&request->ikm_header)) != 0
 	 || (routine = gnumach_server_routine(&request->ikm_header)) != 0
 	 || (routine = experimental_server_routine(&request->ikm_header)) != 0
+	 || (routine = hurdkit_server_routine(&request->ikm_header)) != 0
 #if	MACH_MACHINE_ROUTINES
 	 || (routine = MACHINE_SERVER_ROUTINE(&request->ikm_header)) != 0
 #endif	/* MACH_MACHINE_ROUTINES */

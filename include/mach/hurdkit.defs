@@ -1,0 +1,79 @@
+/*
+ * Copyright (C) 2026 Free Software Foundation
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/*
+ * The calls which only Hurdkit's GNU Mach has.
+ *
+ * They are not at the end of gnumach.defs or of another list, because that
+ * is where upstream adds its own.  Two calls would have the same number
+ * then, and a program which was built for one kernel would call something
+ * else on the other.  A kernel without one of these calls answers
+ * MIG_BAD_ID.
+ *
+ * The C library has no stubs for them.  A program makes those it needs
+ * from this file.
+ *
+ * A call keeps its number.  Add a new one at the end, and leave a skip in
+ * the place of one which goes away.
+ */
+
+subsystem
+#if	KERNEL_SERVER
+	  KernelServer
+#endif	/* KERNEL_SERVER */
+#if	KERNEL_USER
+	  KernelUser
+#endif	/* KERNEL_USER */
+		       hurdkit 500000;
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+#ifdef	HURDKIT_IMPORTS
+HURDKIT_IMPORTS
+#endif
+
+/*
+ * MIG cannot evaluate a page-size expression in an array bound.  Keep
+ * the literal bound in sync with the machine page size; the generated
+ * stubs verify that it matches sizeof(vm_page_data_t).
+ */
+#if defined(__x86_64__) || defined(__i386__)
+type vm_page_data_t = array[1024] of integer_t;
+#else
+#error "define vm_page_data_t for this architecture's page size"
+#endif
+
+/*
+ *	Number 500000.
+ *
+ *	Copy one page from TARGET_TASK's address space if it is resident,
+ *	without taking a page fault.  Returns KERN_SUCCESS and fills PAGE
+ *	with its contents, KERN_FAILURE if the page is not currently
+ *	resident and usable or the mapping cannot be read directly (busy,
+ *	submap, copy-on-write), and KERN_INVALID_ADDRESS if VADDR is
+ *	unmapped.  This lets a pager inspect its own backing memory
+ *	without a fault that its worker would have to service itself.
+ */
+routine vm_page_read_if_present(
+		target_task	: vm_task_t;
+		vaddr		: vm_address_t;
+		out	page		: vm_page_data_t);
+
+/* 500001: vm_default_memory_manager_room */
+skip;

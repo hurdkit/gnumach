@@ -223,6 +223,7 @@ EXTRA_DIST += \
 	kern/mach4.srv \
 	kern/gnumach.srv \
 	kern/experimental.srv \
+	kern/hurdkit.srv \
 	kern/mach_debug.srv \
 	kern/mach_host.srv \
 	kern/task_notify.cli
@@ -379,6 +380,7 @@ include_mach_HEADERS = \
 	include/mach/notify.defs \
 	include/mach/std_types.defs \
 	include/mach/experimental.defs \
+	include/mach/hurdkit.defs \
 	include/mach/boolean.h \
 	include/mach/default_pager_types.h \
 	include/mach/exception.h \
@@ -520,6 +522,7 @@ nodist_lib_dep_tr_for_defs_a_SOURCES += \
 	kern/mach4.server.defs.c \
 	kern/gnumach.server.defs.c \
 	kern/experimental.server.defs.c \
+	kern/hurdkit.server.defs.c \
 	kern/mach_debug.server.defs.c \
 	kern/mach_host.server.defs.c
 nodist_libkernel_a_SOURCES += \
@@ -535,6 +538,9 @@ nodist_libkernel_a_SOURCES += \
 	kern/experimental.server.h \
 	kern/experimental.server.c \
 	kern/experimental.server.msgids \
+	kern/hurdkit.server.h \
+	kern/hurdkit.server.c \
+	kern/hurdkit.server.msgids \
 	kern/mach_debug.server.h \
 	kern/mach_debug.server.c \
 	kern/mach_debug.server.msgids \
@@ -545,6 +551,7 @@ nodist_libkernel_a_SOURCES += \
 #	kern/mach4.server.defs
 #	kern/gnumach.server.defs
 #	kern/experimental.server.defs
+#	kern/hurdkit.server.defs
 #	kern/mach_debug.server.defs
 #	kern/mach_host.server.defs
 

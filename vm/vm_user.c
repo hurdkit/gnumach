@@ -42,6 +42,7 @@
 #include <mach/vm_sync.h>
 #include <kern/gnumach.server.h>
 #include <kern/host.h>
+#include <kern/hurdkit.server.h>
 #include <kern/mach.server.h>
 #include <kern/mach_host.server.h>
 #include <kern/task.h>

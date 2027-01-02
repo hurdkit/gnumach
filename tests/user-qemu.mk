@@ -73,6 +73,7 @@ $(eval $(call generate_mig_client,mach_debug,mach_debug))
 $(eval $(call generate_mig_server,mach,exc))
 # experimental.defs?
 $(eval $(call generate_mig_client,mach,gnumach))
+$(eval $(call generate_mig_client,mach,hurdkit))
 $(eval $(call generate_mig_client,mach,mach4))
 $(eval $(call generate_mig_client,mach,mach))
 $(eval $(call generate_mig_client,mach,mach_host))
@@ -95,6 +96,7 @@ MIG_GEN_CC = \
 	$(MIG_OUTDIR)/mach_debug.user.c \
 	$(MIG_OUTDIR)/exc.server.c \
 	$(MIG_OUTDIR)/gnumach.user.c \
+	$(MIG_OUTDIR)/hurdkit.user.c \
 	$(MIG_OUTDIR)/mach4.user.c \
 	$(MIG_OUTDIR)/mach.user.c \
 	$(MIG_OUTDIR)/mach_host.user.c \
@@ -274,6 +276,7 @@ clean-test-%:
 USER_TESTS := \
 	tests/test-wakeup-processor \
 	tests/test-hello \
+	tests/test-hurdkit-calls \
 	tests/test-mach_host \
 	tests/test-self-port \
 	tests/test-self-port-thread \

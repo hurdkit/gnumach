@@ -27,6 +27,7 @@
 
 #include <device.user.h>
 #include <gnumach.user.h>
+#include <hurdkit.user.h>
 #include <mach.user.h>
 #include <mach_port.user.h>
 
