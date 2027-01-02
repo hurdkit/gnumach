@@ -344,6 +344,7 @@ USER_TESTS := \
 	tests/test-pte-dirty \
 	tests/test-vm-page-flags \
 	tests/test-thread-self-state-fp \
+	tests/test-vm-free-balance \
 	tests/test-thread-wait-race \
 	tests/test-uninterruptible-aging \
 	tests/test-vm-evict-collapse \
@@ -442,6 +443,8 @@ tests/test-clock-order.iso: GNUMACH_ARGS += default_pset_cpus=100
 # Memory has to get short for that, which takes too long with all of it.
 tests/test-vm-evict-collapse.iso: GNUMACH_ARGS += default_pset_cpus=100
 tests/test-vm-evict-collapse: QEMU_OPTS += -m 512
+# Here one thread frees memory while another one uses it up.
+tests/test-vm-free-balance.iso: GNUMACH_ARGS += default_pset_cpus=2
 
 #
 # helpers for interactive test run and debug

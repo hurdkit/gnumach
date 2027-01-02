@@ -868,6 +868,18 @@ vm_page_seg_remove_inactive_page(struct vm_page_seg *seg, struct vm_page *page)
 }
 
 /*
+ * Look at no more than this many pages at a time for one that can be taken.
+ *
+ * All pages of a queue may belong to one large object which another processor
+ * has locked, for example to free them.  For each of them that processor needs
+ * the lock of the page queues, as does everybody else who needs a page.  So
+ * the lock must not be held until the whole queue has been searched.  Callers
+ * which have to find a page if there is one let go of the lock and search
+ * again: the pages that were passed over are at the tail then.
+ */
+#define VM_PAGE_MAX_PULL_TRIES 128
+
+/*
  * Attempt to pull an active page from a given segment.
  *
  * If successful, the object containing the page is locked.
@@ -878,6 +890,7 @@ vm_page_seg_pull_active_page(struct vm_page_seg *seg, boolean_t external)
     struct vm_page *page, *first;
     struct list* page_list;
     boolean_t locked;
+    unsigned int i;
 
     first = NULL;
 
@@ -885,7 +898,7 @@ vm_page_seg_pull_active_page(struct vm_page_seg *seg, boolean_t external)
 		 ? &seg->active_pages.external.pages
 		 : &seg->active_pages.internal.pages);
 
-    for (;;) {
+    for (i = 0; i < VM_PAGE_MAX_PULL_TRIES; i++) {
 
         page = (list_empty(page_list)
 		? NULL
@@ -931,6 +944,7 @@ vm_page_seg_pull_inactive_page(struct vm_page_seg *seg, boolean_t external)
     struct vm_page *page, *first;
     struct list* page_list;
     boolean_t locked;
+    unsigned int i;
 
     first = NULL;
 
@@ -938,7 +952,7 @@ vm_page_seg_pull_inactive_page(struct vm_page_seg *seg, boolean_t external)
 		 ? &seg->inactive_pages.external.pages
 		 : &seg->inactive_pages.internal.pages);
 
-    for (;;) {
+    for (i = 0; i < VM_PAGE_MAX_PULL_TRIES; i++) {
 
         page = (list_empty(page_list)
 		? NULL
@@ -985,6 +999,7 @@ vm_page_pull_active_page(boolean_t external)
     struct list* page_list;
     struct vm_page_seg *seg;
     boolean_t locked;
+    unsigned int i;
 
     first = NULL;
 
@@ -992,7 +1007,7 @@ vm_page_pull_active_page(boolean_t external)
 		 ? &vm_page_active_lru_list.external
 		 : &vm_page_active_lru_list.internal);
 
-    for (;;) {
+    for (i = 0; i < VM_PAGE_MAX_PULL_TRIES; i++) {
 
         page = (list_empty(page_list)
 		? NULL
@@ -1044,6 +1059,7 @@ vm_page_pull_inactive_page(boolean_t external)
     struct list* page_list;
     struct vm_page_seg *seg;
     boolean_t locked;
+    unsigned int i;
 
     first = NULL;
 
@@ -1051,7 +1067,7 @@ vm_page_pull_inactive_page(boolean_t external)
 		 ? &vm_page_inactive_lru_list.external
 		 : &vm_page_inactive_lru_list.internal);
 
-    for (;;) {
+    for (i = 0; i < VM_PAGE_MAX_PULL_TRIES; i++) {
 
         page = (list_empty(page_list)
 		? NULL
@@ -1095,13 +1111,19 @@ vm_page_seg_page_available(const struct vm_page_seg *seg)
     return (seg->nr_free_pages > seg->high_free_pages);
 }
 
+static unsigned long
+vm_page_seg_nr_pageable(const struct vm_page_seg *seg)
+{
+    return seg->active_pages.internal.nr_pages
+           + seg->active_pages.external.nr_pages
+           + seg->inactive_pages.internal.nr_pages
+           + seg->inactive_pages.external.nr_pages;
+}
+
 static boolean_t
 vm_page_seg_usable(const struct vm_page_seg *seg)
 {
-    if ((seg->active_pages.internal.nr_pages +
-	 seg->active_pages.external.nr_pages +
-	 seg->inactive_pages.internal.nr_pages +
-	 seg->inactive_pages.external.nr_pages) == 0) {
+    if (vm_page_seg_nr_pageable(seg) == 0) {
         /* Nothing to page out, assume segment is usable */
         return TRUE;
     }
@@ -1144,7 +1166,12 @@ vm_page_seg_balance_page(struct vm_page_seg *seg,
     vm_object_t object;
     vm_offset_t offset;
     boolean_t was_active;
+    unsigned long searches;
 
+    /* After so many more searches, all pages have been looked at.  */
+    searches = vm_page_seg_nr_pageable(seg) / VM_PAGE_MAX_PULL_TRIES;
+
+restart:
     vm_page_lock_queues();
     simple_lock(&vm_page_queue_free_lock);
     vm_page_seg_double_lock(seg, remote_seg);
@@ -1174,7 +1201,15 @@ vm_page_seg_balance_page(struct vm_page_seg *seg,
     }
 
     if (src == NULL) {
-        goto error;
+        if (searches == 0)
+            goto error;
+
+        searches--;
+        vm_page_seg_double_unlock(seg, remote_seg);
+        simple_unlock(&vm_page_queue_free_lock);
+        vm_page_unlock_queues();
+        simple_lock_pause();
+        goto restart;
     }
 
     assert(src->object != NULL);
@@ -1280,9 +1315,25 @@ vm_page_evict_one(boolean_t external, boolean_t active, boolean_t alloc_paused)
     boolean_t reclaim, double_paging, referenced;
     vm_object_t object;
     struct vm_page_seg *seg;
+    unsigned long searches;
+    unsigned int i;
 
     if (!external && !IP_VALID(memory_manager_default))
       return FALSE;
+
+    /* After so many more searches, all pages have been looked at.  */
+    searches = 0;
+
+    for (i = 0; i < vm_page_segs_size; i++) {
+        struct vm_page_queue *queue;
+
+        seg = vm_page_seg_get(i);
+        queue = active ? &seg->active_pages : &seg->inactive_pages;
+        searches += external ? queue->external.nr_pages
+                             : queue->internal.nr_pages;
+    }
+
+    searches /= VM_PAGE_MAX_PULL_TRIES;
 
     seg = NULL;
     page = NULL;
@@ -1301,7 +1352,13 @@ restart:
                 : vm_page_pull_inactive_page(external));
 
         if (page == NULL) {
-            goto out;
+            if (searches == 0)
+                goto out;
+
+            searches--;
+            vm_page_unlock_queues();
+            simple_lock_pause();
+            goto restart;
         }
         seg = &vm_page_segs[page->seg_index];
     }
@@ -1445,14 +1502,8 @@ out:
 static void
 vm_page_seg_compute_high_active_page(struct vm_page_seg *seg)
 {
-    unsigned long nr_pages;
-
-    nr_pages = (seg->active_pages.internal.nr_pages +
-		seg->active_pages.external.nr_pages +
-		seg->inactive_pages.internal.nr_pages +
-		seg->inactive_pages.external.nr_pages);
-
-    seg->high_active_pages = nr_pages * VM_PAGE_HIGH_ACTIVE_PAGE_NUM
+    seg->high_active_pages = vm_page_seg_nr_pageable(seg)
+                             * VM_PAGE_HIGH_ACTIVE_PAGE_NUM
                              / VM_PAGE_HIGH_ACTIVE_PAGE_DENOM;
 }
 
